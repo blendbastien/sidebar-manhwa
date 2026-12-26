@@ -1,8 +1,8 @@
 # Interface – Manhwa
 
-**Version candidate 1.41.0 pour Foundry VTT 13** · Module `sidebar-manhwa`
+**Version 1.42.0 pour Foundry VTT 13** · Module `sidebar-manhwa`
 
-Cette branche reprend le contenu du ZIP officiel 1.40.0. Le premier commit de synchronisation sert de référence pour relire les changements indépendamment du décalage entre le paquet publié et les sources de la branche principale.
+La version 1.42.0 simplifie le volet Playlists. Elle retire les étiquettes et les favoris des pistes et des playlists. Les données déjà enregistrées sont ignorées et restent intactes. Les favoris des scènes et les étiquettes du Journal gardent leur fonctionnement.
 
 ## Pendant la partie
 
@@ -11,16 +11,16 @@ Cette branche reprend le contenu du ZIP officiel 1.40.0. Le premier commit de sy
 - **Fondu et transitions pour le MJ** reste activé par défaut. Les choix déjà enregistrés sont respectés. La qualité « Éteints » coupe les effets, transitions et titres sur l’écran concerné.
 - **Journal** conserve les préférences individuelles, l’ordre, les groupes, les replis, les noms courts, les icônes, les couleurs, la police, les hauteurs, le retrait et les permissions. « Apparence du dossier » gère les cadres et leur héritage dans l’affichage classique. Les deux vues Codex utilisent leur présentation habituelle.
 - **Scènes et Playlists** gardent les images et les icônes au clic droit. Les effets de cadre et les dégradés personnalisés des dossiers sont retirés. Les anciens réglages restent enregistrés. Acteurs et Objets conservent les couleurs Foundry et les réglages Codex. L’historique des activations de scènes est local au navigateur, par monde et MJ.
-- **Playlists** conserve les favoris, la recherche, la sélection multiple, les fondus musicaux et les valeurs par défaut en cascade. Le tri « Récents » couvre la session en cours. Les votes et statistiques de lecture sont retirés.
+- **Playlists** permet de rechercher par nom de dossier, de playlist et de piste. Les mots peuvent se répartir entre ces trois niveaux. La barre d’outils regroupe la recherche, le tri, la sélection multiple et les réglages. Les tris disponibles sont l’ordre Foundry, l’ordre alphabétique et les lectures récentes de la session. Un ancien tri par favoris revient à l’ordre Foundry. Les fondus et les valeurs par défaut en cascade restent disponibles.
 
 ## Contrôles avant publication
 
-Exécuter `node --test tests/interface.test.mjs` avec Node 24 pour les vérifications sans Foundry. Sur une copie du monde avec un MJ et un joueur, vérifier les points suivants.
+Exécuter `node --test tests/interface.test.mjs` avec Node 24 pour les vérifications sans Foundry. Pour vérifier les playlists avec une simulation locale, exécuter `python tests/playlists.py` avec Playwright pour Python et Chromium installés. Sur une copie du monde avec un MJ et un joueur, vérifier les points suivants.
 
 1. Tester chaque accès au menu et le réglage de fond de carte. Choisir un fondu et un titre personnalisé, changer de scène puis contrôler les deux écrans. Essayer aussi une scène dont le nom réel est secret.
 2. Alterner réglages du monde, du dossier et de la scène. Vérifier « Hériter », « Annuler » et le retour à l’ambiance précédente. Contrôler le clic simple, le double-clic, le mémo, l’Atlas et les raccourcis.
 3. Replier un groupe du Journal, modifier un sous-dossier, puis recharger. Contrôler les trois vues, les noms longs, les permissions et le tri manuel. Vérifier les accès au Kiosque et aux Chroniques côté joueur.
-4. Essayer la lecture multiple, les fondus, les favoris et la recherche avec des playlists volumineuses. Vérifier le chat de groupe, les contrastes et la sauvegarde d’une chronique.
+4. Essayer la lecture multiple, les fondus et la recherche avec des playlists volumineuses. Vérifier le chat de groupe, les contrastes et la sauvegarde d’une chronique.
 5. Comparer les temps d’interaction entre les deux versions sur la même machine, avec les mêmes modules, à froid puis à chaud. Les tests de navigateur avec API simulée ne mesurent pas la latence du serveur ni celle du monde réel.
 
 ## Liens avec la suite Manhwa

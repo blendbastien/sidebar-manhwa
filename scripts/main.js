@@ -9,19 +9,6 @@ import './order.js';
 import { initDefaults, openDefaults, hasOwn, isLocked, isPLocked, DEFAULTS_API } from './defaults.js';
 const ID = 'sidebar-manhwa';
 const STORE_V = 1;
-const GROUPS = ['Mood', 'Univers', 'Style', 'Autre'];
-const SEED_TAGS = {
-  'Fantasy': { group: 'Mood', color: '#7bd88f' }, 'Calme': { group: 'Mood', color: '#8ecae6' },
-  'Dark': { group: 'Mood', color: '#9d4edd' }, 'Sad': { group: 'Mood', color: '#5c7cfa' },
-  'Épique': { group: 'Mood', color: '#ffb703' }, 'Futuriste': { group: 'Mood', color: '#00d4ff' },
-  'Tension': { group: 'Mood', color: '#ef476f' }, 'Hopeful': { group: 'Mood', color: '#ffd166' },
-  'Chill': { group: 'Mood', color: '#90e0ef' }, 'Mystère': { group: 'Mood', color: '#b8c0ff' },
-  'Système': { group: 'Univers', color: '#4cc9f0' }, 'Eos': { group: 'Univers', color: '#e9c46a' },
-  'Andromeda': { group: 'Univers', color: '#219ebc' }, 'Clockwork': { group: 'Univers', color: '#e67e22' },
-  'Cordelia': { group: 'Univers', color: '#58b94b' }, 'Eryndor': { group: 'Univers', color: '#d62839' },
-  'Hyperion': { group: 'Univers', color: '#a2d2ff' }, 'Inertia': { group: 'Univers', color: '#c77dff' },
-  'Nova Stella': { group: 'Univers', color: '#f72585' }, 'Triangulum': { group: 'Univers', color: '#8338ec' }
-};
 /* Icône proposée d'après le nom (s'adapte à l'arborescence existante). Ordre = priorité. */
 const ICONS = [
   [/combat|battle|bataille/, 'fa-swords'], [/epique|epic/, 'fa-crown'],
@@ -69,20 +56,17 @@ const iconCls = ic => (/\bfa-(solid|regular|light|thin|duotone|brands|sharp)\b/.
 const guessIcon = name => { const n = norm(name); for (const [re, ic] of ICONS) if (re.test(n)) return ic; return ''; };
 const skey = (p, s) => `${p.id}.${s.id}`;
 const fmtT = t => { t = Math.max(0, Math.floor(Number(t) || 0)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
-const hexOf = c => { const s = String(c ?? ''); return /^#[0-9a-f]{6}$/i.test(s) ? s : (/^#[0-9a-f]{3}$/i.test(s) ? '#' + [...s.slice(1)].map(x => x + x).join('') : '#3b4266'); };
 const colorOf = f => { const c = f?.color; return c ? (c.css ?? String(c)) : ''; };
 const isPlaylistDir = app => (app?.documentName ?? app?.constructor?.documentName ?? app?.collection?.documentName) === 'Playlist';
 const elOf = t => (t instanceof HTMLElement ? t : t?.[0] ?? t);
 function topFolder(doc) { let c = doc?.folder; if (!c) return null; while (c.folder) c = c.folder; return c; }
 function pathOf(doc) { const a = []; let c = doc?.folder; while (c) { a.unshift(clean(c.name)); c = c.folder; } return a.join(' › '); }
-function inFolder(doc, f) { let c = doc?.folder; while (c) { if (c.id === f.id) return true; c = c.folder; } return false; }
 
 /* ---------- données ---------- */
 let _store = null;
 function normalizeStore(raw) {
   const s = foundry.utils.deepClone(raw || {});
   for (const k of ['folders', 'playlists', 'sounds']) s[k] ??= {};
-  s.tags ??= s.v ? {} : foundry.utils.deepClone(SEED_TAGS);
   return s;
 }
 const store = () => (_store ??= normalizeStore(game.settings.get(ID, 'store')));
@@ -94,22 +78,6 @@ async function saveStore(mut) {
   });
 }
 const plRec = id => store().playlists[id] ?? {};
-const sRec = key => store().sounds[key] ?? {};
-const tagInfo = n => store().tags[n] ?? { group: 'Autre', color: '#8d99ae' };
-function implicitTags(p) {
-  const t = []; const top = topFolder(p);
-  if (top) t.push({ g: 'Catégorie', n: clean(top.name), color: colorOf(top) || '#8d99ae' });
-  if (top && /licen/.test(norm(top.name))) t.push({ g: 'Licence', n: clean(p.name), color: '#c77dff' });
-  return t;
-}
-function effTags(p, s) {
-  const out = new Map();
-  for (const t of implicitTags(p)) out.set(`${t.g}|${t.n}`, t);
-  for (const n of [...(plRec(p.id).tags ?? []), ...(s ? sRec(skey(p, s)).tags ?? [] : [])]) {
-    const i = tagInfo(n); out.set(`${i.group}|${n}`, { g: i.group, n, color: i.color });
-  }
-  return [...out.values()];
-}
 /* Récents reste local à la session, sans comptage ni écriture réseau. */
 const recent = new Map();
 let playIndex = 0;
@@ -182,11 +150,9 @@ function wireTree(list, root) {
     if (ev.type === 'dblclick') return;
     const key = b.closest('[data-sbm-sel]')?.dataset.sbmSel;
     if (!key) return;
-    const [k, id] = key.split(':');
+    const [, id] = key.split(':');
     switch (b.dataset.sbmAction) {
       case 'select': return toggleSel(key, ev.shiftKey, root);
-      case 'fav': return toggleFav([{ k, id }]);
-      case 'tags': return openTags([{ k, id }]);
       case 'all': { const p = game.playlists.get(id); if (p) selectSounds(p); }
     }
   };
@@ -195,7 +161,7 @@ function wireTree(list, root) {
 }
 
 /* ---------- état de l'interface (MJ) ---------- */
-const F = { text: '', tags: new Set(), mode: '', favTop: '', drawer: false, open: new Set(['Mood', 'Univers']) };
+let searchText = '';
 let selectMode = false; const SEL = new Set(); let anchor = null;
 function dirApps() {
   const out = new Set(); if (ui.playlists?.rendered) out.add(ui.playlists);
@@ -212,7 +178,7 @@ function reorderAll() {
     for (const { element: root } of dirApps()) {
       if (!root?.classList.contains('sbm')) continue;
       const list = root.querySelector(':scope > .directory-list'); if (!list) continue;
-      const sort = root.querySelector('.sbm-sort select'); if (sort) sort.value = sortMode();
+      syncSort(root);
       saveScroll(root); orderAll(list); Hooks.callAll('sbmTree', root); restoreScroll(root);
     }
   });
@@ -288,7 +254,6 @@ function decorateTree(root) {
     const d = playlistDecor(p); const rec = plRec(p.id);
     h.classList.add('sbm-card', 'sbm-pcard'); setVars(h, d); li.style.setProperty('--sbm-accent', d.accent);
     li.dataset.sbmSel = `playlist:${p.id}`; li.classList.toggle('sbm-sel', SEL.has(li.dataset.sbmSel));
-    li.classList.toggle('sbm-fav', !!rec.fav);
     h.insertAdjacentHTML('afterbegin', layersHTML(d));
     const exp = h.querySelector(':scope > i.expand');
     const ic = mk(`<span class="sbm-ic sbm-x ${esc(iconCls(d.icon))}"></span>`);
@@ -297,19 +262,14 @@ function decorateTree(root) {
     if (lab) {
       const first = [...lab.childNodes].find(n => n.nodeType === 3);
       if (first) first.textContent = clean(first.textContent);
-      const tags = (rec.tags ?? []).slice(0, 5);
       lab.append(mk(`<small class="sbm-sub sbm-x">${p.playing ? EQS : ''}<span>${p.sounds.size} piste${p.sounds.size > 1 ? 's' : ''}</span>`
-        + `${tags.map(n => `<i class="sbm-dot" style="--c:${esc(tagInfo(n).color)}" data-tooltip="${esc(n)}"></i>`).join('')}`
         + `${gm && rec.hidePlayers ? '<i class="fa-solid fa-eye-slash" data-tooltip="Caché aux joueurs"></i>' : ''}`
         + `${gm && hasOwn('p', p.id) ? '<i class="sbm-defm fa-solid fa-sliders" data-tooltip="Réglages par défaut propres à cette playlist"></i>' : ''}${gm && isPLocked(p.id) ? '<i class="sbm-defm fa-solid fa-lock" data-tooltip="Réglages verrouillés"></i>' : ''}`
         + '</small>'));
     }
-    if (gm) {
-      if (selectMode) h.prepend(selCheck());
-      const ctl = h.querySelector('.playlist-controls') ?? h;
-      ctl.prepend(btn('tags', 'sbm-tool', 'fa-solid fa-tags', 'Étiquettes'));
-      if (selectMode) ctl.prepend(btn('all', 'sbm-selonly', 'fa-solid fa-list-check', 'Cocher toutes ses pistes'));
-      ctl.prepend(btn('fav', `sbm-star ${rec.fav ? 'on' : ''}`, `${rec.fav ? 'fa-solid' : 'fa-regular'} fa-star`, 'Favori'));
+    if (gm && selectMode) {
+      h.prepend(selCheck());
+      (h.querySelector('.playlist-controls') ?? h).prepend(btn('all', 'sbm-selonly', 'fa-solid fa-list-check', 'Cocher toutes ses pistes'));
     }
     for (const sound of li.querySelectorAll('.playlist-sounds > li.sound')) decorSound(sound, gm);
   }
@@ -330,19 +290,16 @@ function reuseUnchanged(result, content) {
 function decorSound(li, gm) {
   const p = game.playlists.get(li.dataset.playlistId); const s = p?.sounds.get(li.dataset.soundId);
   const h = li.querySelector(':scope > header'); if (!s || !h) return;
-  const key = skey(p, s); const rec = sRec(key);
+  const key = skey(p, s);
   li.dataset.sbmSel = `sound:${key}`; li.classList.toggle('sbm-sel', SEL.has(li.dataset.sbmSel));
-  li.classList.toggle('sbm-fav', !!rec.fav); li.classList.add('sbm-s');
+  li.classList.add('sbm-s');
   const lab = h.querySelector('label'); if (lab) lab.textContent = clean(lab.textContent);
   li.classList.toggle('sbm-on', !!s.playing); li.classList.toggle('sbm-loop', !!s.repeat);
   if (s.playing) lab?.before(mk(`<span class="sbm-x sbm-seq">${EQ}</span>`));
-  const extra = `${gm && isLocked(p.id, s.id) ? '<i class="sbm-defm fa-solid fa-lock" data-tooltip="Verrouillée : les réglages par défaut ne la modifient pas"></i>' : ''}${(rec.tags ?? []).slice(0, 4).map(n => `<i class="sbm-dot" style="--c:${esc(tagInfo(n).color)}" data-tooltip="${esc(n)}"></i>`).join('')}`;
-  if (extra) lab?.after(mk(`<span class="sbm-marks sbm-x">${extra}</span>`));
-  if (gm) {
-    lab?.before(btn('fav', `sbm-star ${rec.fav ? 'on' : ''}`, `${rec.fav ? 'fa-solid' : 'fa-regular'} fa-star`, 'Favori'));
-    if (selectMode) h.prepend(selCheck());
-    h.querySelector('.sound-controls')?.prepend(btn('tags', 'sbm-tool', 'fa-solid fa-tags', 'Étiquettes'));
+  if (gm && isLocked(p.id, s.id)) {
+    lab?.after(mk('<span class="sbm-marks sbm-x"><i class="sbm-defm fa-solid fa-lock" data-tooltip="Verrouillée : les réglages par défaut ne la modifient pas"></i></span>'));
   }
+  if (gm && selectMode) h.prepend(selCheck());
 }
 function decoratePlaying(root) {
   const cp = root.querySelector(':scope > .currently-playing'); if (!cp) return;
@@ -357,25 +314,24 @@ function decoratePlaying(root) {
   }
 }
 function orderAll(list) {
-  const mode = sortMode(); const favFirst = game.settings.get(ID, 'favFirst');
+  const mode = sortMode();
   const rank = (li, i) => { const val = String(i); if (li.style.order !== val) li.style.order = val; };
-  const cmp = (a, b) => b.fav - a.fav || (mode === 'alpha' ? collator.compare(a.name, b.name) : b.last - a.last);
+  const cmp = mode === 'alpha' ? (a, b) => collator.compare(a.name, b.name) : (a, b) => b.last - a.last;
   for (const ol of [list, ...list.querySelectorAll('ol.subdirectory, ol.playlist-sounds')]) {
     const ent = []; let fi = 0, i = 0;
     for (const li of ol.children) {
       if (li.classList.contains('folder')) { rank(li, fi++); continue; }
       const pl = li.classList.contains('playlist');
       if (!pl && !li.classList.contains('sound')) continue;
-      const key = pl ? li.dataset.entryId : `${li.dataset.playlistId}.${li.dataset.soundId}`;
-      const fav = favFirst && li.classList.contains('sbm-fav') ? 1 : 0;
-      // Deux rangs suffisent. À rang égal flex conserve l'ordre de Foundry.
-      if (mode === 'core') { rank(li, 1001 - fav); continue; }
-      let name = '';
+      // Un rang commun conserve l'ordre de Foundry après les dossiers.
+      if (mode === 'core') { rank(li, 1000); continue; }
       if (mode === 'alpha') {
-        const doc = pl ? game.playlists.get(key) : game.playlists.get(li.dataset.playlistId)?.sounds.get(li.dataset.soundId);
-        name = clean(doc?.name);
+        const doc = pl ? game.playlists.get(li.dataset.entryId) : game.playlists.get(li.dataset.playlistId)?.sounds.get(li.dataset.soundId);
+        ent.push({ li, name: clean(doc?.name) });
+      } else {
+        const key = pl ? li.dataset.entryId : `${li.dataset.playlistId}.${li.dataset.soundId}`;
+        ent.push({ li, last: recent.get(key) ?? 0 });
       }
-      ent.push({ li, name, fav, last: recent.get(key) ?? 0 });
     }
     for (const e of ent.sort(cmp)) rank(e.li, 1000 + i++);
   }
@@ -390,7 +346,7 @@ function switchSelection(on) {
   for (const { element: root } of dirApps()) {
     if (!root?.classList.contains('sbm')) continue;
     root.classList.toggle('sbm-select', on);
-    root.querySelector('.sbm-bar [data-t="select"]')?.classList.toggle('on', on);
+      syncSelection(root);
     const list = root.querySelector(':scope > .directory-list');
     if (!list) continue;
     if (on) {
@@ -447,9 +403,6 @@ function ensureSelBar(root) {
   let bar = root.querySelector(':scope > .sbm-selbar');
   if (!bar) {
     bar = mk(`<div class="sbm-selbar"><div class="sbm-selcount"></div><div class="sbm-selbtns">
-      <a class="sbm-sb" data-a="tags"><i class="fa-solid fa-tags"></i>Étiquettes</a>
-      <a class="sbm-sb" data-a="fav"><i class="fa-solid fa-star"></i>Favori</a>
-      <a class="sbm-sb" data-a="unfav"><i class="fa-regular fa-star"></i>Retirer</a>
       <a class="sbm-sb" data-a="decor"><i class="fa-solid fa-palette"></i>Habillage</a>
       <a class="sbm-sb" data-a="hide"><i class="fa-solid fa-eye-slash"></i>Cacher</a>
       <a class="sbm-sb" data-a="show"><i class="fa-solid fa-eye"></i>Montrer</a>
@@ -459,9 +412,6 @@ function ensureSelBar(root) {
       <a class="sbm-sb sbm-done" data-a="done"><i class="fa-solid fa-check"></i>Terminer</a></div></div>`);
     bar.addEventListener('click', ev => {
       const a = ev.target.closest('[data-a]')?.dataset.a; if (!a) return; ev.preventDefault();
-      if (a === 'tags') { const t = selTargets(['sound', 'playlist']); if (t.length) openTags(t); }
-      if (a === 'fav') { const t = selTargets(['sound', 'playlist']); if (t.length) toggleFav(t, true); }
-      if (a === 'unfav') { const t = selTargets(['sound', 'playlist']); if (t.length) toggleFav(t, false); }
       if (a === 'decor') { const t = selTargets(['folder', 'playlist']); if (t.length) openDecor(t); }
       if (a === 'hide' || a === 'show') { const t = selTargets(['playlist']); if (t.length) setHidden(t, a === 'hide'); }
       if (a === 'fade') { const t = selTargets(['sound', 'playlist']); if (t.length) toggleFadeOn(t); }
@@ -476,7 +426,6 @@ function ensureSelBar(root) {
   const parts = [n.folder && `${n.folder} dossier${n.folder > 1 ? 's' : ''}`, n.playlist && `${n.playlist} playlist${n.playlist > 1 ? 's' : ''}`, n.sound && `${n.sound} piste${n.sound > 1 ? 's' : ''}`].filter(Boolean);
   bar.querySelector('.sbm-selcount').textContent = parts.length ? parts.join(' · ') : 'Coche des dossiers, playlists ou pistes (Maj = plage)';
   const en = (a, ok) => bar.querySelector(`[data-a="${a}"]`).classList.toggle('off', !ok);
-  en('tags', n.playlist + n.sound > 0); en('fav', n.playlist + n.sound > 0); en('unfav', n.playlist + n.sound > 0);
   en('decor', n.folder + n.playlist > 0); en('hide', n.playlist > 0); en('show', n.playlist > 0); en('clear', SEL.size > 0); en('fade', n.playlist + n.sound > 0);
 }
 
@@ -486,147 +435,112 @@ function sortMode() {
   const key = game.settings.get(ID, 'sortMode');
   return Object.hasOwn(SORTS, key) ? key : 'core';
 }
+function syncSort(root) {
+  const box = root.querySelector('.sbm-sort');
+  if (!box) return;
+  const mode = sortMode();
+  box.querySelector('select').value = mode;
+  box.dataset.tooltip = `Tri · ${SORTS[mode]}`;
+  box.classList.toggle('on', mode !== 'core');
+}
+function syncSelection(root) {
+  const b = root.querySelector('.sbm-bar [data-t="select"]');
+  if (!b) return;
+  b.classList.toggle('on', selectMode);
+  b.setAttribute('aria-pressed', String(selectMode));
+}
 function ensureBar(root) {
   let bar = root.querySelector(':scope > .sbm-bar');
   if (!game.settings.get(ID, 'tools')) { bar?.remove(); return; }
   if (!bar) {
     bar = mk(`<div class="sbm-bar">
-      <div class="sbm-r1"><label class="sbm-search"><i class="fa-solid fa-magnifying-glass"></i><input type="text" placeholder="Pistes, playlists, étiquettes…" autocomplete="off" spellcheck="false"><a class="sbm-b sbm-clear" data-tooltip="Tout effacer"><i class="fa-solid fa-xmark"></i></a></label>
-      <a class="sbm-ib" data-t="select" data-tooltip="Sélection simple / multiple"><i class="fa-solid fa-list-check"></i></a>
-      <a class="sbm-ib" data-t="config" data-tooltip="Réglages"><i class="fa-solid fa-sliders"></i></a></div>
-      <div class="sbm-r2"><a class="sbm-tb" data-t="fav"><i class="fa-solid fa-star"></i>Favoris</a>
-      <a class="sbm-tb" data-t="tags"><i class="fa-solid fa-tags"></i>Étiquettes<b class="sbm-n"></b></a>
-      <label class="sbm-sort" data-tooltip="Tri des playlists et des pistes"><i class="fa-solid fa-arrow-down-short-wide"></i><select>${Object.entries(SORTS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label></div>
-      <div class="sbm-drawer"></div></div>`);
+      <div class="sbm-search"><i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" placeholder="Rechercher…" aria-label="Rechercher une piste, une playlist ou un dossier" autocomplete="off" spellcheck="false">
+        <button type="button" class="sbm-b sbm-clear" aria-label="Effacer la recherche" data-tooltip="Effacer la recherche"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <label class="sbm-ib sbm-sort"><i class="fa-solid fa-arrow-down-short-wide"></i>
+        <select aria-label="Tri des playlists et des pistes">${Object.entries(SORTS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+      </label>
+      <button type="button" class="sbm-ib" data-t="select" aria-label="Sélection multiple" data-tooltip="Sélection multiple"><i class="fa-solid fa-list-check"></i></button>
+      <button type="button" class="sbm-ib" data-t="config" aria-label="Réglages" data-tooltip="Réglages"><i class="fa-solid fa-sliders"></i></button>
+    </div>`);
     const input = bar.querySelector('input'); let deb;
+    const clear = () => {
+      clearTimeout(deb);
+      input.value = ''; searchText = '';
+      renderViews();
+      input.focus();
+    };
     input.addEventListener('input', () => {
       clearTimeout(deb);
-      deb = setTimeout(() => { if (!bar.isConnected) return; F.text = input.value.trim(); renderViews(); }, 140);
+      deb = setTimeout(() => { if (!bar.isConnected) return; searchText = input.value.trim(); renderViews(); }, 140);
     });
-    input.addEventListener('keydown', ev => { if (ev.key === 'Escape') { input.value = ''; F.text = ''; renderViews(); } ev.stopPropagation(); });
-    bar.querySelector('.sbm-clear').addEventListener('click', ev => { ev.preventDefault(); input.value = ''; F.text = ''; F.tags.clear(); F.mode = ''; F.favTop = ''; renderViews(); });
+    input.addEventListener('keydown', ev => { if (ev.key === 'Escape') clear(); ev.stopPropagation(); });
+    bar.querySelector('.sbm-clear').addEventListener('click', clear);
     bar.querySelector('select').addEventListener('change', ev => game.settings.set(ID, 'sortMode', ev.target.value));
-    bar.addEventListener('click', ev => {
-      const t = ev.target.closest('[data-t]')?.dataset.t; const chip = ev.target.closest('[data-chip]'); const grp = ev.target.closest('[data-grp]');
-      if (chip) { ev.preventDefault(); const k = chip.dataset.chip; F.tags.has(k) ? F.tags.delete(k) : F.tags.add(k); renderViews(); return; }
-      if (grp) { ev.preventDefault(); const g = grp.dataset.grp; F.open.has(g) ? F.open.delete(g) : F.open.add(g); renderViews(); return; }
-      if (!t) return; ev.preventDefault();
-      if (t === 'fav') { F.mode = F.mode === 'fav' ? '' : 'fav'; F.favTop = ''; }
-      if (t === 'tags') F.drawer = !F.drawer;
-      if (t === 'select') { switchSelection(!selectMode); return; }
-      if (t === 'config') { openConfig(); return; }
-      renderViews();
-    });
+    bar.querySelector('[data-t="select"]').addEventListener('click', () => switchSelection(!selectMode));
+    bar.querySelector('[data-t="config"]').addEventListener('click', openConfig);
     const head = root.querySelector(':scope > .directory-header');
     head ? head.after(bar) : root.prepend(bar);
   }
-  const input = bar.querySelector('input'); if (document.activeElement !== input) input.value = F.text;
-  bar.querySelector('select').value = sortMode();
-  bar.querySelector('[data-t="fav"]').classList.toggle('on', F.mode === 'fav');
-  bar.querySelector('[data-t="tags"]').classList.toggle('on', F.drawer || F.tags.size > 0);
-  bar.querySelector('[data-t="select"]').classList.toggle('on', selectMode);
-  bar.querySelector('.sbm-n').textContent = F.tags.size ? String(F.tags.size) : '';
-  bar.querySelector('.sbm-drawer').innerHTML = drawerHTML();
-}
-function allTagGroups() {
-  const groups = new Map(); const add = (g, n, color) => { if (!groups.has(g)) groups.set(g, new Map()); groups.get(g).set(n, color); };
-  for (const f of game.folders.filter(f => f.type === 'Playlist' && !f.folder)) add('Catégorie', clean(f.name), colorOf(f) || '#8d99ae');
-  for (const [n, i] of Object.entries(store().tags)) add(i.group || 'Autre', n, i.color);
-  for (const p of game.playlists) { const top = topFolder(p); if (top && /licen/.test(norm(top.name))) add('Licence', clean(p.name), '#c77dff'); }
-  const order = ['Mood', 'Univers', 'Catégorie', 'Style', 'Licence', 'Autre'];
-  return [...groups.entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
-}
-function drawerHTML() {
-  const chip = (g, n, c) => `<a class="sbm-chip ${F.tags.has(`${g}|${n}`) ? 'on' : ''}" data-chip="${esc(`${g}|${n}`)}" style="--c:${esc(c)}">${esc(n)}</a>`;
-  if (!F.drawer) {
-    if (!F.tags.size) return '';
-    return `<div class="sbm-chips">${[...F.tags].map(k => { const [g, ...r] = k.split('|'); const n = r.join('|'); const c = g === 'Licence' ? '#c77dff' : (store().tags[n]?.color ?? '#8d99ae'); return chip(g, n, c); }).join('')}</div>`;
-  }
-  return allTagGroups().map(([g, m]) => {
-    const act = [...m.keys()].filter(n => F.tags.has(`${g}|${n}`)).length; const open = F.open.has(g);
-    return `<div class="sbm-grp"><a class="sbm-gh" data-grp="${esc(g)}"><i class="fa-solid fa-angle-${open ? 'down' : 'right'}"></i>${esc(g)}<span>${m.size}${act ? ` · ${act} actif${act > 1 ? 's' : ''}` : ''}</span></a>`
-      + `${open ? `<div class="sbm-chips">${[...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'fr')).map(([n, c]) => chip(g, n, c)).join('')}</div>` : ''}</div>`;
-  }).join('');
+  const input = bar.querySelector('input'); if (document.activeElement !== input) input.value = searchText;
+  syncSort(bar);
+  syncSelection(root);
 }
 function renderViews() { inPass(() => { for (const app of dirApps()) { if (game.user.isGM) { ensureBar(app.element); renderView(app.element); } } }); }
-function matchSound(p, s, tagsByGroup, words, path) {
-  if (!tagsByGroup.size && !words.length) return true;
-  const eff = effTags(p, s);
-  for (const [g, names] of tagsByGroup) if (!eff.some(t => t.g === g && names.has(t.n))) return false;
-  if (!words.length) return true;
-  const hay = norm([s?.name, path, ...eff.map(t => t.n)].join(' '));
-  return words.every(w => hay.includes(w));
-}
 function renderView(root) {
-  const active = !!(F.text || F.tags.size || F.mode);
+  const active = !!searchText;
   root.classList.toggle('sbm-viewing', active);
   let view = root.querySelector(':scope > .sbm-view');
   if (!active) { view?.remove(); return; }
   if (!view) { view = mk('<div class="sbm-view"></div>'); wireView(view, root); }
   const list = root.querySelector(':scope > .directory-list');
   if (list && view.nextElementSibling !== list) list.before(view); else if (!list && !view.isConnected) root.append(view);
-  const filter = JSON.stringify([viewRevision, F.text, [...F.tags], F.mode, F.favTop]);
+  const filter = `${viewRevision}:${searchText}`;
   if (view._sbmFilter === filter) return;
-  const tagsByGroup = new Map();
-  for (const k of F.tags) { const [g, ...r] = k.split('|'); if (!tagsByGroup.has(g)) tagsByGroup.set(g, new Set()); tagsByGroup.get(g).add(r.join('|')); }
-  const words = norm(F.text).split(/\s+/).filter(Boolean);
-  const groups = new Map(); let rows = 0; const LIMIT = 400;
+  const words = norm(searchText).split(/\s+/).filter(Boolean);
   const plays = [...game.playlists].map(p => ({ p, path: `${pathOf(p)} ${p.name}` }));
   plays.sort((a, b) => collator.compare(a.path, b.path));
-  let head = '';
-  const favTops = new Map();
+  const LIMIT = 400, groups = [];
+  let rows = 0;
   for (const { p, path } of plays) {
-    const pr = plRec(p.id); const top = topFolder(p);
-    if (F.mode === 'fav') {
-      const favS = [...p.sounds].filter(s => sRec(skey(p, s)).fav);
-      if (!pr.fav && !favS.length) continue;
-      if (top) favTops.set(top.id, top); else favTops.set('_root', null);
-      if (F.favTop && (top?.id ?? '_root') !== F.favTop) continue;
-      const ss = favS.filter(s => matchSound(p, s, tagsByGroup, words, path));
-      if (!ss.length && !(pr.fav && matchSound(p, null, tagsByGroup, words, path))) continue;
-      if (rows < LIMIT || pr.fav) groups.set(p.id, { p, ss: ss.slice(0, Math.max(0, LIMIT - rows)) });
-      rows += ss.length;
-    } else {
-      const ss = [...p.sounds].filter(s => matchSound(p, s, tagsByGroup, words, path));
-      if (!ss.length) continue;
-      if (rows < LIMIT) groups.set(p.id, { p, ss: ss.slice(0, LIMIT - rows) });
-      rows += ss.length;
+    // Les mots trouvés dans le nom de la playlist ou ses dossiers valent pour toutes ses pistes.
+    const normalized = norm(path);
+    const missing = words.filter(w => !normalized.includes(w));
+    const matches = [];
+    for (const sound of p.sounds) {
+      if (missing.length) {
+        const name = norm(sound.name);
+        if (!missing.every(w => name.includes(w))) continue;
+      }
+      matches.push(sound);
+      if (++rows === LIMIT) break;
     }
+    if (matches.length) groups.push(groupHTML(p, matches));
+    if (rows === LIMIT) break;
   }
-  const nS = [...groups.values()].reduce((a, g) => a + g.ss.length, 0);
-  if (F.mode === 'fav') {
-    const tops = [...favTops.entries()];
-    head = `<div class="sbm-vhead"><i class="fa-solid fa-star"></i>Favoris · ${groups.size} playlist${groups.size > 1 ? 's' : ''} · ${nS} piste${nS > 1 ? 's' : ''}</div>`
-      + `<div class="sbm-chips sbm-favtops"><a class="sbm-chip ${F.favTop ? '' : 'on'}" data-favtop="" style="--c:#ffd166">Tous</a>`
-      + tops.map(([id, f]) => `<a class="sbm-chip ${F.favTop === id ? 'on' : ''}" data-favtop="${id}" style="--c:${esc(f ? colorOf(f) || '#8d99ae' : '#8d99ae')}">${esc(f ? clean(f.name) : 'Sans dossier')}</a>`).join('') + '</div>';
-  } else {
-    head = `<div class="sbm-vhead"><i class="fa-solid fa-filter"></i>${nS} piste${nS > 1 ? 's' : ''} dans ${groups.size} playlist${groups.size > 1 ? 's' : ''}${rows > LIMIT ? ` (affichage limité à ${LIMIT})` : ''}</div>`;
-  }
-  view.innerHTML = head + ([...groups.values()].map(g => groupHTML(g.p, g.ss)).join('') || '<p class="sbm-empty">Rien ne correspond.</p>');
+  const head = `<div class="sbm-vhead"><i class="fa-solid fa-filter"></i>${rows} piste${rows > 1 ? 's' : ''} dans ${groups.length} playlist${groups.length > 1 ? 's' : ''}${rows === LIMIT ? ` (limite de ${LIMIT} atteinte)` : ''}</div>`;
+  view.innerHTML = head + (groups.join('') || '<p class="sbm-empty">Rien ne correspond.</p>');
   view._sbmFilter = filter;
   lazyScan(view);
 }
 function groupHTML(p, ss) {
-  const d = playlistDecor(p); const pr = plRec(p.id); const id = `playlist:${p.id}`;
+  const d = playlistDecor(p); const id = `playlist:${p.id}`;
   return `<section class="sbm-grp-v" style="--sbm-accent:${d.accent}">
     <header class="sbm-card sbm-ghead ${SEL.has(id) ? 'sbm-sel' : ''}" data-sbm-sel="${id}" data-pid="${p.id}" style="${varsAttr(d)}"${hasImg(d) ? lzAttr('--sbm-img', String(d.img)) : ''}>${layersHTML(d)}
       <a class="sbm-check"><i class="fa-solid fa-check"></i></a><span class="sbm-ic ${esc(iconCls(d.icon))}"></span>
       <span class="sbm-gname"><b>${esc(clean(p.name))}</b><small>${p.playing ? EQS : ''}${esc(pathOf(p))}</small></span>
       <a class="sbm-b sbm-selonly" data-act="psel" data-tooltip="Cocher toutes ses pistes"><i class="fa-solid fa-list-check"></i></a>
-      <a class="sbm-b sbm-star ${pr.fav ? 'on' : ''}" data-act="pfav" data-tooltip="Favori"><i class="${pr.fav ? 'fa-solid' : 'fa-regular'} fa-star"></i></a>
       <a class="sbm-b" data-act="${p.playing ? 'pstop' : 'pplay'}" data-tooltip="${p.playing ? 'Arrêter la playlist' : 'Lancer la playlist'}"><i class="fa-solid fa-${p.playing ? 'square' : 'play'}"></i></a>
     </header>${ss.length ? `<ol>${ss.map(s => rowHTML(p, s)).join('')}</ol>` : ''}</section>`;
 }
 function rowHTML(p, s) {
-  const key = skey(p, s); const r = sRec(key); const id = `sound:${key}`;
+  const id = `sound:${skey(p, s)}`;
   const paused = !s.playing && s.pausedTime;
   return `<li class="sbm-srow ${s.playing ? 'is-playing' : ''} ${paused ? 'is-paused' : ''} ${SEL.has(id) ? 'sbm-sel' : ''}" data-sbm-sel="${id}" data-pid="${p.id}" data-sid="${s.id}">
     <a class="sbm-check"><i class="fa-solid fa-check"></i></a>
-    <a class="sbm-b sbm-star ${r.fav ? 'on' : ''}" data-act="sfav" data-tooltip="Favori"><i class="${r.fav ? 'fa-solid' : 'fa-regular'} fa-star"></i></a>
     <span class="sbm-sname">${s.playing ? EQ : ''}<span title="${esc(s.name)}">${esc(clean(s.name))}</span></span>
-    <span class="sbm-marks">${(r.tags ?? []).slice(0, 4).map(n => `<i class="sbm-dot" style="--c:${esc(tagInfo(n).color)}" data-tooltip="${esc(n)}"></i>`).join('')}</span>
     <span class="sbm-sctl">
-      <a class="sbm-b" data-act="stags" data-tooltip="Étiquettes"><i class="fa-solid fa-tags"></i></a>
       <a class="sbm-b sbm-rep ${s.repeat ? 'on' : ''}" data-act="repeat" data-tooltip="${s.repeat ? 'En boucle (cliquer pour arrêter la boucle)' : 'Lecture unique (cliquer pour boucler)'}"><i class="fa-solid fa-rotate"></i></a>
       ${s.playing ? '<a class="sbm-b" data-act="pause" data-tooltip="Pause"><i class="fa-solid fa-pause"></i></a>' : `<a class="sbm-b sbm-play" data-act="play" data-tooltip="${paused ? 'Reprendre' : 'Lancer'}"><i class="fa-solid fa-play"></i></a>`}
       ${s.playing || paused ? '<a class="sbm-b" data-act="stop" data-tooltip="Arrêter"><i class="fa-solid fa-square"></i></a>' : ''}
@@ -634,8 +548,6 @@ function rowHTML(p, s) {
 }
 function wireView(view, root) {
   view.addEventListener('click', async ev => {
-    const fav = ev.target.closest('[data-favtop]');
-    if (fav) { ev.preventDefault(); F.favTop = fav.dataset.favtop; renderViews(); return; }
     const host = ev.target.closest('[data-sbm-sel]'); if (!host) return;
     const act = ev.target.closest('[data-act]')?.dataset.act;
     if (act === 'psel') { ev.preventDefault(); const pp = game.playlists.get(host.dataset.pid); if (pp) selectSounds(pp); return; }
@@ -644,12 +556,9 @@ function wireView(view, root) {
     const p = game.playlists.get(host.dataset.pid); if (!p) return;
     const s = host.dataset.sid ? p.sounds.get(host.dataset.sid) : null;
     if (!act) return; ev.preventDefault();
-    if (act === 'pfav') return toggleFav([{ k: 'playlist', id: p.id }]);
     if (act === 'pplay') return p.playAll();
     if (act === 'pstop') return p.stopAll();
     if (!s) return;
-    if (act === 'sfav') return toggleFav([{ k: 'sound', id: skey(p, s) }]);
-    if (act === 'stags') return openTags([{ k: 'sound', id: skey(p, s) }]);
     if (act === 'play') return p.playSound(s);
     if (act === 'pause') return s.update({ playing: false, pausedTime: s.sound?.currentTime ?? 0 });
     if (act === 'stop') return p.stopSound(s);
@@ -658,16 +567,6 @@ function wireView(view, root) {
 }
 
 /* ---------- actions ---------- */
-async function toggleFav(targets, force) {
-  await saveStore(st => {
-    const first = targets[0]; const cur = first.k === 'playlist' ? !!st.playlists[first.id]?.fav : !!st.sounds[first.id]?.fav;
-    const val = force ?? !cur;
-    for (const t of targets) {
-      const bag = t.k === 'playlist' ? st.playlists : st.sounds;
-      bag[t.id] = { ...(bag[t.id] ?? {}), fav: val }; if (!val) delete bag[t.id].fav;
-    }
-  });
-}
 async function setHidden(targets, val) {
   await saveStore(st => { for (const t of targets) { st.playlists[t.id] = { ...(st.playlists[t.id] ?? {}), hidePlayers: val }; if (!val) delete st.playlists[t.id].hidePlayers; } });
   ui.notifications.info(`${targets.length} playlist${targets.length > 1 ? 's' : ''} ${val ? 'cachée(s)' : 'visible(s)'} dans le lecteur des joueurs.`);
@@ -752,69 +651,12 @@ async function openDecor(targets) {
   });
 }
 
-/* ---------- étiquettes : fenêtre ---------- */
-async function openTags(targets) {
-  if (!targets.length) return;
-  const ownOf = t => (t.k === 'playlist' ? plRec(t.id).tags : sRec(t.id).tags) ?? [];
-  const reg = foundry.utils.deepClone(store().tags);
-  const state = new Map();
-  for (const n of Object.keys(reg)) { const c = targets.filter(t => ownOf(t).includes(n)).length; state.set(n, c === 0 ? 'none' : c === targets.length ? 'all' : 'some'); }
-  let inherited = '';
-  if (targets.length === 1) {
-    const t = targets[0]; const p = t.k === 'playlist' ? game.playlists.get(t.id) : game.playlists.get(t.id.split('.')[0]);
-    if (p) { const inh = [...implicitTags(p), ...(t.k === 'sound' ? (plRec(p.id).tags ?? []).map(n => ({ g: tagInfo(n).group, n })) : [])]; if (inh.length) inherited = inh.map(x => `${x.g} : ${x.n}`).join(' · '); }
-  }
-  const label = targets.length === 1 ? (() => { const t = targets[0]; if (t.k === 'playlist') return clean(game.playlists.get(t.id)?.name); const [pid, sid] = t.id.split('.'); return clean(game.playlists.get(pid)?.sounds.get(sid)?.name); })() : `${targets.length} éléments`;
-  let el;
-  const draw = () => {
-    const box = el.querySelector('.sbm-tagbox'); const by = new Map(GROUPS.map(g => [g, []]));
-    for (const [n, i] of Object.entries(reg)) (by.get(i.group) ?? by.get('Autre')).push(n);
-    box.innerHTML = [...by.entries()].filter(([, a]) => a.length).map(([g, a]) => `<div class="sbm-tg"><h4>${g}</h4><div class="sbm-chips">${a.sort((x, y) => x.localeCompare(y, 'fr')).map(n => `<a class="sbm-chip st-${state.get(n) ?? 'none'}" data-tag="${esc(n)}" style="--c:${esc(reg[n].color)}">${state.get(n) === 'some' ? '<i class="fa-solid fa-minus"></i>' : state.get(n) === 'all' ? '<i class="fa-solid fa-check"></i>' : ''}${esc(n)}</a>`).join('')}</div></div>`).join('');
-  };
-  const content = `<div class="sbm-panel sbm-tags">
-    ${inherited ? `<p class="sbm-note"><i class="fa-solid fa-link"></i> Hérité automatiquement : ${esc(inherited)}</p>` : ''}
-    <div class="sbm-tagbox"></div>
-    <fieldset><legend>Nouvelle étiquette</legend><div class="sbm-frow"><input type="text" name="nn" placeholder="ex. Fantasy, Neige, Boss…"><select name="ng">${GROUPS.map(g => `<option>${g}</option>`).join('')}</select><input type="color" name="nc" value="#8d99ae"><a class="sbm-btn" data-add><i class="fa-solid fa-plus"></i></a></div></fieldset>
-    <p class="sbm-note">Clic : ajouter / retirer. <i class="fa-solid fa-minus"></i> = présente sur une partie de la sélection seulement (inchangée si tu n'y touches pas).</p></div>`;
-  const res = await foundry.applications.api.DialogV2.wait({
-    window: { title: `Étiquettes · ${label}`, icon: 'fa-solid fa-tags' }, classes: ['sbm-dialog'], position: { width: 440 },
-    content, rejectClose: false,
-    buttons: [{ action: 'save', label: 'Enregistrer', icon: 'fa-solid fa-check', default: true, callback: () => 'save' },
-      { action: 'cancel', label: 'Annuler', icon: 'fa-solid fa-xmark' }],
-    render: (event, dlg) => {
-      el = dialogEl(dlg)?.querySelector?.('.sbm-tags') ?? dialogEl(event?.target ?? dlg);
-      draw();
-      el.addEventListener('click', ev => {
-        const c = ev.target.closest('[data-tag]');
-        if (c) { ev.preventDefault(); const n = c.dataset.tag; state.set(n, state.get(n) === 'all' ? 'none' : 'all'); draw(); return; }
-        if (ev.target.closest('[data-add]')) { ev.preventDefault(); add(); }
-      });
-      const add = () => {
-        const n = el.querySelector('[name="nn"]').value.trim(); if (!n) return;
-        if (!reg[n]) reg[n] = { group: el.querySelector('[name="ng"]').value, color: el.querySelector('[name="nc"]').value };
-        state.set(n, 'all'); el.querySelector('[name="nn"]').value = ''; draw();
-      };
-      el.querySelector('[name="nn"]').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); add(); } });
-    }
-  });
-  if (res !== 'save') return;
-  await saveStore(st => {
-    st.tags = { ...st.tags, ...reg };
-    for (const t of targets) {
-      const bag = t.k === 'playlist' ? st.playlists : st.sounds; const rec = { ...(bag[t.id] ?? {}) }; const set = new Set(rec.tags ?? []);
-      for (const [n, s] of state) { if (s === 'all') set.add(n); else if (s === 'none') set.delete(n); }
-      rec.tags = [...set]; if (!rec.tags.length) delete rec.tags; bag[t.id] = rec;
-    }
-  });
-}
-
 /* ---------- réglages ---------- */
 async function openConfig() {
   const tops = game.folders.filter(f => f.type === 'Playlist' && !f.folder).sort((a, b) => a.sort - b.sort);
   const map = game.settings.get(ID, 'playerFolders') || {};
   const visTop = f => { const k = f ? f.id : '_root'; return k in map ? !!map[k] : !(f && /sfx|ambient|ambiance/.test(norm(f.name))); };
   const hiddenN = Object.values(store().playlists).filter(r => r.hidePlayers).length;
-  const reg = store().tags;
   const content = `<div class="sbm-panel sbm-config">
     <fieldset><legend>Lecteur des joueurs</legend>
       <label class="sbm-cb"><input type="checkbox" name="playerWidget" ${game.settings.get(ID, 'playerWidget') ? 'checked' : ''}> Afficher le lecteur « En écoute » chez les joueurs</label>
@@ -824,10 +666,8 @@ async function openConfig() {
       ${hiddenN ? `<p class="sbm-note">${hiddenN} playlist(s) cachée(s) individuellement. <label class="sbm-cb"><input type="checkbox" name="unhide"> Toutes les réafficher</label></p>` : ''}
     </fieldset>
     <fieldset><legend>Réglages par défaut des musiques</legend><p class="sbm-note">Volume, boucle, fondu, mode de lecture et tri : un réglage global, puis par dossier, sous-dossier et playlist (clic droit › « Réglages par défaut… »).</p><button type="button" class="sbm-dvbtn" data-sbm="defs"><i class="fa-solid fa-sliders"></i> Réglage global…</button><label class="sbm-frow">Durée minimale du bouton Fondu (secondes)<input type="number" name="fadeDefault" min="0.5" step="0.1" value="${game.settings.get(ID, 'fadeDefault')}"></label></fieldset>
-    <fieldset><legend>Étiquettes</legend><div class="sbm-treg">${Object.entries(reg).sort((a, b) => GROUPS.indexOf(a[1].group) - GROUPS.indexOf(b[1].group) || a[0].localeCompare(b[0], 'fr')).map(([n, i], k) => `<div class="sbm-frow" data-old="${esc(n)}"><input type="text" name="tn-${k}" value="${esc(n)}"><select name="tg-${k}">${GROUPS.map(g => `<option ${g === i.group ? 'selected' : ''}>${g}</option>`).join('')}</select><input type="color" name="tc-${k}" value="${hexOf(i.color)}"><label class="sbm-del" data-tooltip="Supprimer partout"><input type="checkbox" name="td-${k}"><i class="fa-solid fa-trash"></i></label></div>`).join('')}</div></fieldset>
     <fieldset><legend>Pour ton compte</legend>
-      <label class="sbm-cb"><input type="checkbox" name="tools" ${game.settings.get(ID, 'tools') ? 'checked' : ''}> Barre d'outils en haut de l'onglet (recherche, Favoris, Étiquettes, tri, sélection)</label>
-      <label class="sbm-cb"><input type="checkbox" name="favFirst" ${game.settings.get(ID, 'favFirst') ? 'checked' : ''}> Favoris en tête de leur dossier / playlist</label>
+      <label class="sbm-cb"><input type="checkbox" name="tools" ${game.settings.get(ID, 'tools') ? 'checked' : ''}> Barre d'outils en haut de l'onglet (recherche, tri, sélection)</label>
       <label class="sbm-cb"><input type="checkbox" name="stripEmoji" ${game.settings.get(ID, 'stripEmoji') ? 'checked' : ''}> Masquer les émojis des noms (affichage seulement)</label>
     </fieldset></div>`;
   let el;
@@ -852,23 +692,12 @@ async function openConfig() {
   }
   await setIfChanged('playerWidget', v('playerWidget').checked);
   await setIfChanged('playerTitles', v('maskTitles').checked ? 'mask' : 'show');
-  await setIfChanged('favFirst', v('favFirst').checked);
   await setIfChanged('tools', v('tools').checked);
   await setIfChanged('stripEmoji', v('stripEmoji').checked);
   const duration = v('fadeDefault').valueAsNumber;
   if (Number.isFinite(duration) && duration >= 0.5) await setIfChanged('fadeDefault', duration);
-  const rows = [...el.querySelectorAll('.sbm-treg [data-old]')].map((r, k) => ({ old: r.dataset.old, name: v(`tn-${k}`).value.trim(), group: v(`tg-${k}`).value, color: v(`tc-${k}`).value, del: v(`td-${k}`).checked }));
-  const editTags = rows.some(r => r.del || r.name !== r.old || r.group !== reg[r.old].group || r.color !== hexOf(reg[r.old].color).toLowerCase());
-  if (!editTags && !v('unhide')?.checked) return;
-  await saveStore(st => {
-    if (v('unhide')?.checked) for (const r of Object.values(st.playlists)) delete r.hidePlayers;
-    if (!editTags) return;
-    const ren = new Map(); const del = new Set(); const tags = {};
-    for (const r of rows) { if (r.del || !r.name) { del.add(r.old); continue; } tags[r.name] = { group: r.group, color: r.color }; if (r.name !== r.old) ren.set(r.old, r.name); }
-    st.tags = tags;
-    const fix = rec => { if (!rec?.tags) return; rec.tags = [...new Set(rec.tags.filter(n => !del.has(n)).map(n => ren.get(n) ?? n))]; if (!rec.tags.length) delete rec.tags; };
-    Object.values(st.playlists).forEach(fix); Object.values(st.sounds).forEach(fix);
-    for (const k of [...F.tags]) { const [g, ...r] = k.split('|'); const n = r.join('|'); if (del.has(n)) F.tags.delete(k); else if (ren.has(n)) { F.tags.delete(k); F.tags.add(`${tags[ren.get(n)].group}|${ren.get(n)}`); } }
+  if (v('unhide')?.checked) await saveStore(st => {
+    for (const r of Object.values(st.playlists)) delete r.hidePlayers;
   });
 }
 
@@ -993,15 +822,14 @@ Hooks.once('init', () => {
   reg('playerFolders', { scope: 'world', config: false, type: Object, default: {}, onChange: () => NP.schedule() });
   reg('playerWidget', { name: 'Lecteur « En écoute » pour les joueurs', hint: 'Fenêtre déplaçable : piste en cours, image de la playlist, progression, volume et historique.', scope: 'world', config: true, type: Boolean, default: false, onChange: () => NP.rebuild() });
   reg('playerTitles', { scope: 'world', config: false, type: String, default: 'show', onChange: () => NP.schedule() });
-  reg('enabled', { name: 'Habillage de l\'onglet Playlists', hint: 'Cartes, étiquettes, favoris et vues. Décocher rend l\'onglet d\'origine.', scope: 'user', config: true, type: Boolean, default: true, onChange: () => ui.playlists?.render() });
-  reg('tools', { name: 'Playlists : barre d\'outils en haut de l\'onglet', hint: 'Recherche, Favoris, Étiquettes, tri, sélection multiple. Désactivée par défaut.', scope: 'user', config: true, type: Boolean, default: false, onChange: enabled => {
-    if (!enabled) { F.text = ''; F.mode = ''; F.tags.clear(); F.drawer = false; F.favTop = ''; selectMode = false; SEL.clear(); anchor = null; }
+  reg('enabled', { name: 'Habillage de l\'onglet Playlists', hint: 'Cartes de dossiers et de playlists. Décocher rend l\'onglet d\'origine.', scope: 'user', config: true, type: Boolean, default: true, onChange: () => ui.playlists?.render() });
+  reg('tools', { name: 'Playlists : barre d\'outils en haut de l\'onglet', hint: 'Recherche, tri et sélection multiple. Désactivée par défaut.', scope: 'user', config: true, type: Boolean, default: false, onChange: enabled => {
+    if (!enabled) { searchText = ''; selectMode = false; SEL.clear(); anchor = null; }
     refreshAll();
   } });
   game.settings.registerMenu(ID, 'plConfig', { name: 'Playlists : réglages', label: 'Réglages des playlists…', hint: 'Lecteur des joueurs, titres, historique, emoji, fondu, barre d\'outils.', icon: 'fa-solid fa-music', restricted: true, type: class extends foundry.applications.api.ApplicationV2 { static DEFAULT_OPTIONS = { id: 'sbm-menu-shim' }; async render() { await openConfig(); return this; } async _renderHTML() { return ''; } _replaceHTML() {} } });
   reg('stripEmoji', { scope: 'user', config: false, type: Boolean, default: false, onChange: () => { KEEP_DC = null; viewRevision++; ui.playlists?.render(); NP.schedule(); } });
   reg('sortMode', { scope: 'user', config: false, type: String, default: 'core', onChange: reorderAll });
-  reg('favFirst', { scope: 'user', config: false, type: Boolean, default: true, onChange: reorderAll });
   reg('fadeDefault', { scope: 'world', config: false, type: Number, default: 2 });   /* durée posée par le bouton « Fondu » (champ natif) */
   /* 1.5.0 : plus aucun fondu automatique — Foundry gère seul les fondus (champ « fondu » natif des musiques). */
 });
@@ -1101,7 +929,7 @@ Hooks.on('updatePlaylist', (p, ch) => {
 /* Une mise à jour de lecture ne change ni les filtres ni les résultats. */
 const pendingViews = new Set();
 function queueViewPatch(id) {
-  if (!game.user.isGM || !(F.mode || F.text || F.tags.size)) return;
+  if (!game.user.isGM || !searchText) return;
   const first = !pendingViews.size; pendingViews.add(id);
   if (!first) return;
   requestAnimationFrame(() => {
@@ -1142,18 +970,15 @@ Hooks.on('getPlaylistContextOptions', (app, opts) => {
   opts.push(
     { name: 'Habillage', icon: '<i class="fa-solid fa-palette"></i>', condition: () => game.user.isGM, callback: t => openDecor([{ k: 'playlist', id: pid(t) }]) },
     { name: 'Réglages par défaut…', icon: '<i class="fa-solid fa-sliders"></i>', condition: () => game.user.isGM, callback: t => openDefaults('p', pid(t)) },
-    { name: 'Étiquettes', icon: '<i class="fa-solid fa-tags"></i>', condition: () => game.user.isGM, callback: t => openTags([{ k: 'playlist', id: pid(t) }]) },
-    { name: 'Favori (oui / non)', icon: '<i class="fa-solid fa-star"></i>', condition: () => game.user.isGM, callback: t => toggleFav([{ k: 'playlist', id: pid(t) }]) },
     { name: 'Cacher aux joueurs', icon: '<i class="fa-solid fa-eye-slash"></i>', condition: t => game.user.isGM && !plRec(pid(t)).hidePlayers, callback: t => setHidden([{ k: 'playlist', id: pid(t) }], true) },
     { name: 'Montrer aux joueurs', icon: '<i class="fa-solid fa-eye"></i>', condition: t => game.user.isGM && !!plRec(pid(t)).hidePlayers, callback: t => setHidden([{ k: 'playlist', id: pid(t) }], false) }
   );
 });
 Hooks.on('getPlaylistSoundContextOptions', (app, opts) => {
-  const key = t => { const li = elOf(t)?.closest('[data-sound-id]'); return li ? `${li.dataset.playlistId}.${li.dataset.soundId}` : null; };
-  opts.push(
-    { name: 'Étiquettes', icon: '<i class="fa-solid fa-tags"></i>', condition: () => game.user.isGM, callback: t => openTags([{ k: 'sound', id: key(t) }]) },
-    { name: 'Réglages par défaut…', icon: '<i class="fa-solid fa-sliders"></i>', condition: () => game.user.isGM, callback: t => { const li = elOf(t)?.closest('[data-sound-id]'); if (li) openDefaults('p', li.dataset.playlistId, li.dataset.soundId); } },
-    { name: 'Favori (oui / non)', icon: '<i class="fa-solid fa-star"></i>', condition: () => game.user.isGM, callback: t => toggleFav([{ k: 'sound', id: key(t) }]) }
-  );
+  opts.push({ name: 'Réglages par défaut…', icon: '<i class="fa-solid fa-sliders"></i>', condition: () => game.user.isGM,
+    callback: t => {
+      const li = elOf(t)?.closest('[data-sound-id]');
+      if (li) openDefaults('p', li.dataset.playlistId, li.dataset.soundId);
+    } });
 });
 globalThis.SidebarManhwa = { store, refresh: refreshAll, openConfig, defaults: DEFAULTS_API };

@@ -98,7 +98,7 @@ function dress(li, f, t, view, type) {
 function group(list, lis, map, type) {
   const folds = G('jDirFold') || {}, of = li => map.get(li.dataset.folderId);
   const seen = [...new Set(lis.map(li => of(li).group))], names = [...(type === 'JournalEntry' ? BASE_GROUPS.filter(g => seen.includes(g)) : [])]; for (const g of seen) if (!names.includes(g) && g !== OTHERS) names.push(g); if (seen.includes(OTHERS)) names.push(OTHERS);
-  /* les playlists ont leur propre tri (nom, favoris…) : on part de cet ordre-là */
+  /* les playlists ont leur propre tri (nom, lectures récentes…) : on part de cet ordre-là */
   const base = new Map(lis.map((li, i) => [li, type === 'Playlist' ? Number(li.style.order) || 0 : i])), anchor = document.createComment('sbv'); list.insertBefore(anchor, lis[0] ?? null); let o = 0;
   const byGroup = new Map(names.map(name => [name, []]));
   for (const li of lis) byGroup.get(of(li).group).push(li);
