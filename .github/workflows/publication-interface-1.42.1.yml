@@ -1,0 +1,43 @@
+name: Publication Interface 1.42.1
+on:
+  push:
+    branches: ['codex/publication-v1.42.1']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'blendbastien/sidebar-manhwa' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: '242f036f721fdd4e9652144e1059d6fc17b58c34'
+          persist-credentials: false
+      - name: Vérifier les sources et préparer le module
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "242f036f721fdd4e9652144e1059d6fc17b58c34"
+          test "$(git rev-parse HEAD^{tree})" = "83a2b16358e55aedd39392d82a6f873fb0b34a30"
+          test "$(jq -r .version module.json)" = "1.42.1"
+          node --test tests/interface.test.mjs
+          git archive --format=zip --prefix=sidebar-manhwa/ -o sidebar-manhwa.zip HEAD module.json scripts styles
+          unzip -tq sidebar-manhwa.zip
+          unzip -p sidebar-manhwa.zip sidebar-manhwa/module.json | cmp - module.json
+          sha256sum module.json sidebar-manhwa.zip
+      - name: Publier les deux fichiers pour Foundry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/blendbastien/sidebar-manhwa/git/ref/heads/main --jq .object.sha)" = "242f036f721fdd4e9652144e1059d6fc17b58c34"
+          test "$(gh api repos/blendbastien/sidebar-manhwa/releases/latest --jq .tag_name)" = "v1.42.0"
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          Playlists · Lecture en boucle
+
+          - Le bouton de boucle passe en gris. Une icône plus claire et un trait fin indiquent la boucle active, sans fond coloré ni halo.
+          - Même repère dans la liste des pistes, la lecture en cours et les résultats de recherche. Le clic actualise directement le bouton.
+          - Les fondus et les réglages audio sont inchangés. Le retrait des favoris et des étiquettes des playlists introduit en 1.42.0 est conservé.
+          NOTES
+          gh release create v1.42.1 module.json sidebar-manhwa.zip --target 242f036f721fdd4e9652144e1059d6fc17b58c34 --title "Interface 1.42.1" --notes-file "$RUNNER_TEMP/notes.md" --latest
+          gh release view v1.42.1 --json tagName,isDraft,assets,url
