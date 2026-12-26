@@ -46,14 +46,18 @@ const inkOf = (f, c = colorOf(f)) => { if (c) return `color-mix(in oklab, ${c} 5
 /** ce que la vue montre pour un dossier de premier niveau : le choix du MJ d'abord, puis le tableau du Journal, sinon le nom tel quel */
 function looks(folders, type) {
   const own = G('jDirMap') || {}, out = new Map(), hits = new Map();
-  if (type === 'JournalEntry') for (const t of TABLE) { const h = folders.filter(f => keyOf(f.name) === t.key); if (h.length === 1) hits.set(h[0].id, t); }   /* deux dossiers du même nom : aucun n'est reconnu */
+  if (type === 'JournalEntry') {
+    const byName = new Map();
+    for (const f of folders) {
+      const key = keyOf(f.name);
+      byName.set(key, byName.has(key) ? null : f);
+    }
+    for (const t of TABLE) { const f = byName.get(t.key); if (f) hits.set(f.id, t); }
+  }   /* deux dossiers du même nom : aucun n'est reconnu */
   folders.forEach((f, i) => { const t = hits.get(f.id), o = own[f.id] || {};
     out.set(f.id, { full: t?.full ?? f.name, group: o.group || t?.group || OTHERS, short: o.short || t?.short || f.name, icon: o.icon || t?.icon || '', color: o.color || t?.color || '', rank: t?.rank ?? 100 + i }); });
   return out;
 }
-/* total réel, sous-dossiers compris, limité à ce que CET utilisateur peut voir */
-const total = f => [f, ...f.getSubfolders(true)].reduce((n, x) => n + x.contents.filter(d => d.visible).length, 0);
-
 const LAST = {};   /* dernier dossier ouvert par onglet : le repère doré, oublié au rechargement */
 
 export function paint(root, type) {
@@ -65,17 +69,15 @@ export function paint(root, type) {
   const lis = [...list.querySelectorAll(':scope > li.folder[data-folder-id]')].filter(li => game.folders.has(li.dataset.folderId));
   const map = looks(lis.map(li => game.folders.get(li.dataset.folderId)), type);
   for (const li of lis) dress(li, game.folders.get(li.dataset.folderId), map.get(li.dataset.folderId), view, type);
-  for (const li of list.querySelectorAll('ol.subdirectory li.folder[data-folder-id]')) { const f = game.folders.get(li.dataset.folderId), h = li.querySelector(':scope > header'); if (f && h) count(h, f, type); }
   if (view === 'use' && lis.some(li => map.get(li.dataset.folderId).group !== OTHERS)) group(list, lis, map, type);
   watchSearch(root);
 }
 
-function count(h, f, type) { if (type === 'Playlist') return; const nm = h.querySelector('.folder-name'); if (!nm) return; let b = nm.querySelector('.sbj-n'); if (!b) { b = make('b', 'sbj-n sbv-x'); nm.append(b); } b.textContent = total(f); }
 
 function dress(li, f, t, view, type) {
   const h = li.querySelector(':scope > header'), nm = h?.querySelector('.folder-name'); if (!nm) return;
   let fn = nm.querySelector('.sbj-fn'); if (!fn) { fn = make('span', 'sbj-fn'); nm.textContent = ''; nm.append(fn); }
-  /* Playlists : l'icône et la couleur choisies dans « Habillage » sont reprises */
+  /* Playlists, reprise de l’icône du dossier et de son accent. */
   const own = h.querySelector(':scope > .sbm-ic'), ownIcon = own ? [...own.classList].filter(c => /^fa-/.test(c)).join(' ') : '', accent = type === 'Playlist' ? h.style.getPropertyValue('--sbm-accent') : '';
   /* un <span> et non un <i> : Foundry remplace le dessin de tout <i> d'un dossier fermé par une icône de dossier */
   li.classList.add('sbv-f'); li.classList.toggle('sbv-last', LAST[type] === f.id); li.style.setProperty('--ink', t.color || inkOf(f, accent || undefined));
@@ -83,9 +85,8 @@ function dress(li, f, t, view, type) {
   const check = h.querySelector(':scope > .sbm-check'); check ? check.after(ic) : h.prepend(ic);
   fn.textContent = view === 'use' ? t.short : t.full;   /* casse normale pour les dossiers reconnus, même si le nom enregistré est en capitales */
   if (view === 'use' && norm(t.short) !== norm(t.full)) fn.after(make('small', 'sbv-x sbv-full', t.full));   /* visible quand le dossier est ouvert */
-  count(h, f, type);
   /* clavier : Foundry ne rend pas les en-têtes de dossier atteignables avec Tab */
-  const n = total(f); h.tabIndex = 0; h.setAttribute('role', 'button'); h.setAttribute('aria-label', `${t.full}, ${n} entrée${n > 1 ? 's' : ''}`);
+  h.tabIndex = 0; h.setAttribute('role', 'button'); h.setAttribute('aria-label', t.full);
   const open = () => h.setAttribute('aria-expanded', String(li.classList.contains('expanded'))); open();
   if (h.dataset.sbv) return; h.dataset.sbv = '1';
   h.addEventListener('keydown', ev => { if (ev.target === h && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); h.click(); } });
@@ -99,8 +100,10 @@ function group(list, lis, map, type) {
   const seen = [...new Set(lis.map(li => of(li).group))], names = [...(type === 'JournalEntry' ? BASE_GROUPS.filter(g => seen.includes(g)) : [])]; for (const g of seen) if (!names.includes(g) && g !== OTHERS) names.push(g); if (seen.includes(OTHERS)) names.push(OTHERS);
   /* les playlists ont leur propre tri (nom, favoris…) : on part de cet ordre-là */
   const base = new Map(lis.map((li, i) => [li, type === 'Playlist' ? Number(li.style.order) || 0 : i])), anchor = document.createComment('sbv'); list.insertBefore(anchor, lis[0] ?? null); let o = 0;
+  const byGroup = new Map(names.map(name => [name, []]));
+  for (const li of lis) byGroup.get(of(li).group).push(li);
   for (const name of names) {
-    const mine = lis.filter(li => of(li).group === name), rank = li => of(li).rank < 100 ? of(li).rank : 100 + base.get(li); mine.sort((a, b) => rank(a) - rank(b));
+    const mine = byGroup.get(name), rank = li => of(li).rank < 100 ? of(li).rank : 100 + base.get(li); mine.sort((a, b) => rank(a) - rank(b));
     const key = `${type}:${name}`, row = make('li', 'sbv-x sbv-g'), btn = make('button', 'sbv-gb', name); btn.type = 'button'; row.append(btn); anchor.before(row, ...mine);
     if (type === 'Playlist') for (const li of [row, ...mine]) li.style.order = String(o++);
     const show = off => { btn.setAttribute('aria-expanded', String(!off)); for (const li of mine) li.classList.toggle('sbv-off', off); }; show(!!folds[key]);
@@ -122,7 +125,7 @@ function watchSearch(root) {
 const PICK = ['fa-folder', 'fa-dice', 'fa-compass', 'fa-graduation-cap', 'fa-globe', 'fa-hourglass-half', 'fa-mountain', 'fa-wand-magic-sparkles', 'fa-leaf', 'fa-chess-rook', 'fa-clipboard-list', 'fa-palette', 'fa-book', 'fa-scroll', 'fa-map', 'fa-user', 'fa-users', 'fa-dragon', 'fa-skull', 'fa-flag', 'fa-gem', 'fa-shield-halved', 'fa-khanda', 'fa-shirt', 'fa-ring', 'fa-flask', 'fa-box-open', 'fa-store', 'fa-crown', 'fa-trophy', 'fa-award', 'fa-hat-wizard', 'fa-moon', 'fa-sun', 'fa-fire', 'fa-bolt', 'fa-droplet', 'fa-ship', 'fa-house', 'fa-landmark', 'fa-music', 'fa-headphones', 'fa-key', 'fa-eye', 'fa-star'];
 const typeOf = app => app?.documentName ?? app?.constructor?.documentName ?? app?.collection?.documentName;
 async function openPlace(f) {
-  if (!game.user.isGM || !f) return; const all = foundry.utils.deepClone(G('jDirMap') || {}), own = all[f.id];
+  if (!game.user.isGM || !f) return; const own = G('jDirMap')?.[f.id];
   const tops = game.folders.filter(x => x.type === f.type && !x.folder), map = looks(tops, f.type), t = map.get(f.id);
   const groups = [...new Set([...(f.type === 'JournalEntry' ? BASE_GROUPS : []), ...[...map.values()].map(x => x.group).filter(g => g !== OTHERS), OTHERS])];
   const icon = t.icon || guess(f.name), hex = /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : (/^#[0-9a-f]{6}$/i.test(colorOf(f)) ? colorOf(f) : '#b9c3d6');
@@ -134,7 +137,9 @@ async function openPlace(f) {
     buttons: [{ action: 'save', label: 'Enregistrer', icon: 'fa-solid fa-check', default: true, callback: (ev, btn) => { const e = btn.form.elements, v = { group: e.fresh.value.trim() || e.group.value, short: e.short.value.trim(), icon: e.icon.value, color: e.color.value };
         if (v.short === t.short && !own?.short) delete v.short; if (v.icon === icon && !own?.icon) delete v.icon; if (v.color.toLowerCase() === hex.toLowerCase() && !own?.color) delete v.color; return v; } },
       ...(own ? [{ action: 'reset', label: 'Réglage d\'origine', icon: 'fa-solid fa-rotate-left' }] : []), { action: 'cancel', label: 'Annuler', icon: 'fa-solid fa-xmark' }] });
-  if (!res || res === 'cancel') return; if (res === 'reset') delete all[f.id]; else all[f.id] = res; await game.settings.set(ID, 'jDirMap', all);
+  if (!res || res === 'cancel') return;
+  const all = foundry.utils.deepClone(G('jDirMap') || {});
+  if (res === 'reset') delete all[f.id]; else all[f.id] = res; await game.settings.set(ID, 'jDirMap', all);
 }
 Hooks.on('getFolderContextOptions', (app, opts) => {
   if (!TABS[typeOf(app)] || opts.some(o => o.sbv)) return;

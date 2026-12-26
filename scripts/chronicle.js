@@ -75,11 +75,11 @@ export const BLOCKS = {
   quote: ['Citation', 'fa-quote-left'], img: ['Image', 'fa-image'], box: ['Encadré', 'fa-square'], sep: ['Séparateur', 'fa-minus']
 };
 const blank = (t) => ({ id: uid(), t, html: { h: 'Titre de la rubrique', lead: 'Le chapeau résume l\'article en une ou deux phrases.', text: '<p>Écris ton texte ici…</p>', cols: '<p>Un texte long, réparti sur plusieurs colonnes comme dans un vrai journal…</p>', quote: '« Une phrase marquante. »', box: '<p><b>À retenir</b> : une information encadrée.</p>' }[t] || '', who: t === 'quote' ? '— Quelqu\'un' : undefined, src: '', cap: t === 'img' ? 'Légende de l\'image' : undefined, pos: t === 'img' ? 'full' : undefined, n: t === 'cols' ? 2 : undefined, color: t === 'box' ? '#8b1e1e' : undefined, fx: 50, fy: 50 });
-export const defaultChron = (name = 'Nouvelle chronique') => ({ v: 1, layout: 'gazette',
+export const defaultChron = (name = 'Nouvelle chronique', withBlocks = true) => ({ v: 1, layout: 'gazette',
   cover: { orient: 'portrait', img: '', fx: 50, fy: 40, dim: 30, mast: 'LA GAZETTE', title: name, sub: 'Sous-titre de la une', accent: '#8b1e1e', font: '', tpos: 'over', no: '' },
   sub: '', tags: [], date: { mode: 'none' }, groups: [],
-  blocks: [blank('lead'), blank('text')] });
-export const chronOf = e => { const d = e?.getFlag?.(ID, 'chron'); if (!d) return null; const D = defaultChron(e.name); return { ...D, ...d, cover: { ...D.cover, ...(d.cover || {}) }, date: { ...D.date, ...(d.date || {}) }, blocks: Array.isArray(d.blocks) ? d.blocks : D.blocks }; };
+  blocks: withBlocks ? [blank('lead'), blank('text')] : [] });
+export const chronOf = e => { const d = e?.getFlag?.(ID, 'chron'); if (!d) return null; const D = defaultChron(e.name, !Array.isArray(d.blocks)); return { ...D, ...d, cover: { ...D.cover, ...(d.cover || {}) }, date: { ...D.date, ...(d.date || {}) }, blocks: Array.isArray(d.blocks) ? d.blocks : D.blocks }; };
 export const isChron = e => !!e?.getFlag?.(ID, 'chron');
 const stOf = d => ({ tf: d.cover.font || '', mf: '', hf: '', bf: '', paper: '', pcol: '', ink: '', tcol: '', bg: 'bois', bgImg: '', ...(d.st || {}) });
 const fontOf = d => FS(stOf(d).tf) || FS(LAYOUT_FONT[d.layout] || 'playfair');
@@ -142,7 +142,12 @@ const insHTML = i => `<div class="sbc-ins" data-at="${i}"><a data-act="insMenu" 
 export async function chronHTML(d, { edit = false, rel = null } = {}) {
   const parts = []; if (edit) parts.push(insHTML(0));
   const S = stOf(d); fontsLink();
-  for (let i = 0; i < d.blocks.length; i++) { parts.push(await blockHTML(d.blocks[i], edit, rel, S.hf)); if (edit) parts.push(insHTML(i + 1)); }
+  // L'enrichissement des blocs indépendants peut attendre plusieurs références Foundry.
+  // Garder leur ordre et borner le nombre de travaux simultanés.
+  for (let i = 0; i < d.blocks.length; i += 6) {
+    const batch = await Promise.all(d.blocks.slice(i, i + 6).map(b => blockHTML(b, edit, rel, S.hf)));
+    batch.forEach((html, j) => { parts.push(html); if (edit) parts.push(insHTML(i + j + 1)); });
+  }
   const vars = `--acc:${esc(d.cover.accent || '#8b1e1e')};--tf:${fontOf(d)};${S.bf ? `--body:${FS(S.bf)};` : ''}${S.pcol ? `--paper:${esc(S.pcol)};` : ''}${S.ink ? `--ink:${esc(S.ink)};--rule:${esc(S.ink)};` : ''}${S.hf ? `--hf:${FS(S.hf)};` : ''}`;
   return `<article class="sbc-paper l-${esc(d.layout)}${S.paper ? ` pp-${esc(S.paper)}` : ''}${S.pcol ? ' pcol' : ''}${edit ? ' editing' : ''}" style="${vars}">${coverHTML(d, edit)}<div class="sbc-content">${parts.join('')}</div><footer class="sbc-foot">${esc(d.cover.mast || '')}${dateLabel(d) ? ` · ${esc(dateLabel(d))}` : ''}</footer></article>`;
 }
@@ -176,6 +181,14 @@ export class ChronicleSheet extends DocumentSheetV2 {
     return `<div class="sbc-wrap${ed ? ' ed' : ''}">${fmt}${ed && this.panel ? this.#panelHTML(d) : ''}<div class="sbc-scroll ${backdropClass(d)}" style="${backdropStyle(d)}">${paper}</div></div>`;
   }
   _replaceHTML(r, c) { const sc = c.querySelector('.sbc-scroll')?.scrollTop || 0; const ps = c.querySelector('.sbc-pbody')?.scrollTop || 0; c.innerHTML = r; const n = c.querySelector('.sbc-scroll'); if (n) n.scrollTop = sc; const p = c.querySelector('.sbc-pbody'); if (p) p.scrollTop = ps; }
+  // Changer d'onglet ne touche ni au texte en cours de saisie ni au défilement du journal.
+  #refreshPanel() {
+    const wrap = this.element?.querySelector('.sbc-wrap.ed');
+    if (!wrap || !this.canEdit) return;
+    wrap.querySelector(':scope > .sbc-panel')?.remove();
+    this.element.querySelector('.sbc-hctl [data-act="panel"]')?.classList.toggle('on', this.panel);
+    if (this.panel) wrap.querySelector(':scope > .sbc-scroll')?.insertAdjacentHTML('beforebegin', this.#panelHTML(this.data));
+  }
   /* 1.29 — panneau compact à onglets : Une · Style · Date & catégorie · Accès */
   #panelHTML(d) {
     const c = d.cover; const S = stOf(d); const lv = L(); const own = this.document.ownership || {}; const players = game.users.filter(u => !u.isGM); const gm = game.user.isGM;
@@ -289,13 +302,41 @@ export class ChronicleSheet extends DocumentSheetV2 {
     if (a === 'xFont') { const v = t.value; t.value = ''; return this.#xApply(sp => { if (FS(v)) sp.style.setProperty('font-family', FS(v), 'important'); }, ['font-family']); }
     if (a === 'xSize') { const v = t.value; t.value = ''; if (!v) return; return this.#xApply(sp => { if (v !== '0') sp.style.setProperty('font-size', v); }, ['font-size']); }
     const d = this.data;
-    if (a === 'set') { const v = t.type === 'range' ? Number(t.value) : t.value; return this.#struct(x => { x.cover[t.dataset.k] = v; }); }
-    if (a === 'bColor') { const b = d.blocks.find(x => x.id === t.closest('[data-bid]').dataset.bid); return this.#struct(() => { b.color = t.value; }); }
+    if (a === 'set') {
+      if (t.type === 'range') return this.#set(t.dataset.k, Number(t.value), true);
+      if (t.dataset.k === 'accent') {
+        d.cover.accent = t.value;
+        this.element.querySelector('.sbc-paper')?.style.setProperty('--acc', t.value);
+        return this.#later(200);
+      }
+      return this.#struct(x => { x.cover[t.dataset.k] = t.value; });
+    }
+    if (a === 'bColor') {
+      const row = t.closest('[data-bid]'), b = d.blocks.find(x => x.id === row?.dataset.bid);
+      if (b?.t !== 'box') return;
+      b.color = t.value;
+      row.querySelector('aside.box')?.style.setProperty('--bx', b.color);
+      return this.#later(200);
+    }
     const bk = () => d.blocks.find(x => x.id === t.closest('[data-bid]')?.dataset.bid);
-    if (a === 'st') { const k = t.dataset.k, v = t.value; return this.#struct(x => { x.st = { ...stOf(x), [k]: v }; if (k === 'tf') x.cover.font = ''; }); }
+    if (a === 'st') {
+      const k = t.dataset.k, v = t.value;
+      if (t.type !== 'color') return this.#struct(x => { x.st = { ...stOf(x), [k]: v }; if (k === 'tf') x.cover.font = ''; });
+      const paper = this.element.querySelector('.sbc-paper');
+      d.st = { ...stOf(d), [k]: v };
+      if (k === 'tcol') paper.querySelector('.sbc-tt h1')?.style.setProperty('color', v);
+      if (k === 'ink') { paper.style.setProperty('--ink', v); paper.style.setProperty('--rule', v); }
+      if (k === 'pcol') { paper.classList.add('pcol'); paper.style.setProperty('--paper', v); }
+      const label = t.closest('label');
+      if (label && !label.querySelector('[data-act="stClr"]')) {
+        const clear = document.createElement('a'); clear.dataset.act = 'stClr'; clear.dataset.k = k;
+        clear.dataset.tooltip = 'Par défaut'; clear.innerHTML = '<i class="fa-solid fa-rotate-left"></i>'; label.append(clear);
+      }
+      return this.#later(200);
+    }
     if (a === 'bFont') { const b = bk(); return this.#struct(() => { b.font = t.value; }); }
     if (a === 'bTcol') { const b = bk(); return this.#struct(() => { b.color = t.value; }); }
-    if (a === 'bRange') { this.#bLive(t); return this.#struct(() => {}); }
+    if (a === 'bRange') return this.#bLive(t);
     if (a === 'kind') return this.#struct(x => { x.kind = t.value; });
     if (a === 'dgmg') return this.#struct(x => { x.gmg = t.value; });
     if (a === 'dsub') return this.#struct(x => { x.sub = t.value.trim(); });
@@ -319,7 +360,7 @@ export class ChronicleSheet extends DocumentSheetV2 {
     const d = this.data; const bid = el?.closest?.('[data-bid]')?.dataset.bid; const bi = d.blocks.findIndex(x => x.id === bid);
     switch (a) {
       case 'edit': if (this.editing) { for (const t of this.element.querySelectorAll('[contenteditable]')) this.#grab(t); await this.#commit({ mirror: true }); this.editing = false; this.panel = false; } else this.editing = true; return this.render();
-      case 'panel': this.panel = !this.panel; return this.render();
+      case 'panel': this.panel = !this.panel; return this.#refreshPanel();
       case 'show': return showDialog(this.document);
       case 'kiosk': return Kiosk.open();
       case 'zoom': return new foundry.applications.apps.ImagePopout({ src: el.getAttribute('src'), window: { title: this.document.name } }).render(true);
@@ -327,7 +368,7 @@ export class ChronicleSheet extends DocumentSheetV2 {
       case 'coverClr': return this.#struct(x => { x.cover.img = ''; });
       case 'set': return this.#struct(x => { if (el.dataset.k === 'dmode') { const m = el.dataset.v; if (m === 'horlogia') { const n = H().now(); x.date = { mode: m, prec: x.date.prec || 'd', g: n.group.id, cal: n.cal.id, y: n.date.y, m: n.date.m, d: n.date.d }; relabel(x); } else x.date = { ...x.date, mode: m, label: m === 'manual' ? (x.date.mode === 'manual' ? x.date.label : '') : '' }; } else x.cover[el.dataset.k] = el.dataset.v; });
       case 'dnow': { const n = H().now(d.date.g); return this.#struct(x => { x.date = { mode: 'horlogia', prec: x.date.prec || 'd', g: n.group.id, cal: n.cal.id, y: n.date.y, m: n.date.m, d: n.date.d }; relabel(x); }); }
-      case 'ptab': this.ptab = el.dataset.v; return this.render();
+      case 'ptab': if (this.ptab === el.dataset.v) return; this.ptab = el.dataset.v; return this.#refreshPanel();
       case 'dprec': return this.#struct(x => { x.date.prec = el.dataset.v; relabel(x); });
       case 'dstep': return this.#struct(x => { stepDate(x.date, Number(el.dataset.d)); relabel(x); });
       case 'coverReset': return this.#struct(x => { x.cover.fx = 50; x.cover.fy = 50; x.cover.zoom = 100; });
@@ -373,6 +414,7 @@ async function writeMirror(e, d) {
 /* ── création ── */
 export async function createChronicle(folderId = null) {
   if (!game.user.isGM && !game.user.can('JOURNAL_CREATE')) return ui.notifications.warn('Tu ne peux pas créer de journal.');
+  fontsLink();
   const r = await DialogV2.wait({ window: { title: 'Nouvelle chronique', icon: 'fa-solid fa-newspaper' }, classes: ['sbm-dialog', 'sbc-newdlg'], position: { width: 560 }, rejectClose: false,
     content: `<div class="sbm-panel"><label>Gros titre<input type="text" name="n" value="" placeholder="ex. Un dragon aperçu au-dessus du port" autofocus></label>
       <div class="sbc-lays">${Object.entries(LAYOUTS).map(([k, l], i) => `<label class="l-${k}"><input type="radio" name="lay" value="${k}"${i ? '' : ' checked'}><i class="fa-solid ${l[1]}"></i><b>${l[0]}</b><small>${l[2]}</small></label>`).join('')}</div>
@@ -425,26 +467,36 @@ export class Kiosk extends ApplicationV2 {
   savePrefs() { try { localStorage.setItem(KPREF, JSON.stringify({ cat: this.cat, sort: this.sort, view: this.view, sz: this.sz, grp: this.grp, fy: this.fy, fm: this.fm, fd: this.fd })); } catch (e) { console.debug("sidebar-manhwa", e); } }
   list() { return game.journal.filter(e => isChron(e) && (game.user.isGM || e.testUserPermission(game.user, 'OBSERVER'))).map(e => { const d = chronOf(e); return { e, d, p: dateParts(d) }; }); }
   async _renderHTML() {
+    fontsLink();
     const gm = game.user.isGM; const q = this.q.toLowerCase(); let L0 = this.list();
-    const cats = kinds().filter(k => L0.some(x => x.d.kind === k.key));
+    const types = new Map(kinds().map(k => [k.key, k]));
+    const seen = new Set(L0.map(x => x.d.kind));
+    const cats = [...types.values()].filter(k => seen.has(k.key));
     /* groupes MJ (univers) : onglets ; un joueur ne voit que les siens, et arrive sur le sien s'il n'en a qu'un */
     const G = gmGroupsMine(); if (this.gmg === null) this.gmg = !gm && G.length === 1 ? G[0].id : ''; if (this.gmg && this.gmg !== '-' && !G.some(g => g.id === this.gmg)) this.gmg = '';
-    if (!gm) L0 = L0.filter(x => { const g = gmgOf(x.d); return !g || G.some(y => y.id === g); });
-    const nOf = id => L0.filter(x => (gmgOf(x.d) || '-') === id).length;
+    const allowed = new Set(G.map(g => g.id));
+    const counts = new Map();
+    L0 = L0.filter(x => {
+      x.group = gmgOf(x.d) || '-';
+      if (!gm && x.group !== '-' && !allowed.has(x.group)) return false;
+      counts.set(x.group, (counts.get(x.group) || 0) + 1);
+      return true;
+    });
+    const nOf = id => counts.get(id) || 0;
     const cal = calOf(); const MN = monthsOf(cal); const maxD = Math.max(28, ...(cal?.months || []).map(m => +m.days || 0), cal ? 0 : 31);
     const { fy, fm, fd } = this; const hasF = fy !== '' || fm !== '' || fd !== '';
     const okDate = p => { if (fy === 'none') return !p; if (!hasF) return true; if (!p) return false; if (fy !== '' && p.y !== +fy) return false; if (fm !== '' && p.m !== +fm) return false; if (fd !== '' && p.d !== +fd) return false; return true; };
-    const Lf = L0.filter(({ e, d, p }) => (!q || `${e.name} ${d.cover.sub} ${d.cover.mast} ${d.sub} ${(d.tags || []).join(' ')} ${dateLabel(d)}`.toLowerCase().includes(q)) && (!this.cat || d.kind === this.cat) && (!this.gmg || (gmgOf(d) || '-') === this.gmg) && okDate(p));
+    const Lf = L0.filter(({ e, d, p, group }) => (!q || `${e.name} ${d.cover.sub} ${d.cover.mast} ${d.sub} ${(d.tags || []).join(' ')} ${dateLabel(d)}`.toLowerCase().includes(q)) && (!this.cat || d.kind === this.cat) && (!this.gmg || group === this.gmg) && okDate(p));
     const ct = x => x.e._stats?.createdTime || 0; const dir = this.sort === 'old' ? 1 : -1;
     Lf.sort((a, b) => { if (this.sort === 'name') return a.e.name.localeCompare(b.e.name, 'fr'); const ka = dateKey(a.p), kb = dateKey(b.p); if (ka == null && kb != null) return 1; if (kb == null && ka != null) return -1; return dir * ((ka ?? 0) - (kb ?? 0)) || dir * (ct(a) - ct(b)); });
     const years = [...new Set(L0.map(x => x.p?.y).filter(v => v != null))].sort((a, b) => b - a); if (fy !== '' && fy !== 'none' && !years.includes(+fy)) years.unshift(+fy);
     const shared = e => (e.ownership?.default ?? 0) >= L().OBSERVER || game.users.some(u => !u.isGM && (e.ownership?.[u.id] ?? 0) >= L().OBSERVER);
-    const card = ({ e, d }) => { const k = kinds().find(x => x.key === d.kind); const sh = shared(e); const S = stOf(d); const c = d.cover;
+    const card = ({ e, d }) => { const k = types.get(d.kind); const sh = shared(e); const S = stOf(d); const c = d.cover;
       /* la carte reprend le papier, l'encre, les polices, l'accent et le cadrage de la chronique */
       const vars = `--acc:${esc(c.accent || '#8b1e1e')};--tf:${fontOf(d)};${S.pcol ? `--paper:${esc(S.pcol)};` : ''}${S.ink ? `--ink:${esc(S.ink)};--rule:${esc(S.ink)};` : ''}${FS(S.bf) ? `--body:${FS(S.bf)};` : ''}`;
       const pic = c.img ? `<i class="ci" style="background-image:url(&quot;${esc(c.img)}&quot;);background-position:${+c.fx || 50}% ${+c.fy || 50}%;transform:scale(${(+c.zoom || 100) / 100});transform-origin:${+c.fx || 50}% ${+c.fy || 50}%"></i>` : '';
       return `<a class="sbc-kc ${c.orient === 'landscape' ? 'land' : 'port'} ${backdropClass(d)}" data-id="${e.id}" style="${backdropStyle(d)}"><div class="sbc-kp l-${esc(d.layout)}${S.paper ? ` pp-${esc(S.paper)}` : ''}${S.pcol ? ' pcol' : ''}" style="${vars}"><div class="pic">${pic}<span class="mast"${FS(S.mf) ? ` style="font-family:${FS(S.mf)}"` : ''}>${esc(c.mast || '')}</span>${gm ? `<i class="fa-solid ${sh ? 'fa-eye' : 'fa-eye-slash'} vis" data-tooltip="${sh ? 'Visible par des joueurs' : 'MJ seulement'}"></i>` : ''}</div><div class="inf"><b>${esc(e.name)}</b>${c.sub ? `<em class="sb">${esc(c.sub)}</em>` : ''}${dateLabel(d) ? `<small><i class="fa-solid fa-calendar-day"></i>${esc(dateLabel(d))}</small>` : ''}${k ? `<span class="cat" style="--kc:${esc(k.color)}"><i class="fa-solid ${esc(k.icon)}"></i>${esc(k.name)}${d.sub ? ` · ${esc(d.sub)}` : ''}</span>` : d.sub ? `<span class="cat">${esc(d.sub)}</span>` : ''}</div></div></a>`; };
-    const row = ({ e, d }) => { const k = kinds().find(x => x.key === d.kind); const sh = shared(e); const S = stOf(d); const c = d.cover; const pc = S.pcol || PAPERS[S.paper]?.[1] || '#f4ecd8'; const dl = dateLabel(d);
+    const row = ({ e, d }) => { const k = types.get(d.kind); const sh = shared(e); const S = stOf(d); const c = d.cover; const pc = S.pcol || PAPERS[S.paper]?.[1] || '#f4ecd8'; const dl = dateLabel(d);
       return `<a class="sbc-kr" data-id="${e.id}"><span class="th" style="--pc:${esc(pc)};${c.img ? `background-image:url(&quot;${esc(c.img)}&quot;);background-position:${+c.fx || 50}% ${+c.fy || 50}%` : ''}">${c.img ? '' : `<i class="fa-solid ${esc(LAYOUTS[d.layout]?.[1] || 'fa-newspaper')}"></i>`}</span><span class="nm"><b>${esc(e.name)}</b><small>${esc(c.mast || '')}${c.sub ? ` · ${esc(c.sub)}` : ''}</small></span><span class="dt">${dl ? `<i class="fa-solid fa-calendar-day"></i>${esc(dl)}` : '<em>Sans date</em>'}</span><span class="ct">${k ? `<span class="cat" style="--kc:${esc(k.color)}"><i class="fa-solid ${esc(k.icon)}"></i>${esc(k.name)}</span>` : ''}${d.sub ? `<small>${esc(d.sub)}</small>` : ''}</span>${gm ? `<i class="fa-solid ${sh ? 'fa-eye on' : 'fa-eye-slash'} vis" data-tooltip="${sh ? 'Visible par des joueurs' : 'MJ seulement'}"></i>` : '<i></i>'}</a>`; };
     const items = l => this.view === 'list' ? `<div class="sbc-klist">${l.map(row).join('')}</div>` : `<div class="sbc-kgrid sz-${this.sz}">${l.map(card).join('')}</div>`;
     let body;
@@ -454,7 +506,7 @@ export class Kiosk extends ApplicationV2 {
       const by = new Map(); for (const x of Lf) { const t = trunc(x.p); const key = t ? `${t.y}|${t.m ?? ''}|${t.d ?? ''}` : '~'; if (!by.has(key)) by.set(key, { t, l: [] }); by.get(key).l.push(x); }
       const secs = [...by.values()].sort((a, b) => a.t == null ? 1 : b.t == null ? -1 : (this.sort === 'old' ? 1 : -1) * (dateKey(a.t) - dateKey(b.t)));
       body = secs.map(({ t, l }) => `<section class="sbc-dsec"><h3><i class="fa-solid ${t ? 'fa-calendar-day' : 'fa-circle-question'}"></i>${t ? esc(t.m == null ? `Année ${t.y}` : partsLabel(t, cal)) : 'Sans date'}<small>${l.length}</small></h3>${items(l)}</section>`).join(''); }
-    else if (!this.gmg && G.length > 0) { const secs = [...G.map(g => ({ id: g.id, name: g.name, color: g.color, icon: g.icon })), { id: '-', name: 'Tous les univers', color: '#b9a882', icon: 'fa-globe' }].map(g => ({ g, l: Lf.filter(x => (gmgOf(x.d) || '-') === g.id) })).filter(x => x.l.length);
+    else if (!this.gmg && G.length > 0) { const secs = [...G.map(g => ({ id: g.id, name: g.name, color: g.color, icon: g.icon })), { id: '-', name: 'Tous les univers', color: '#b9a882', icon: 'fa-globe' }].map(g => ({ g, l: Lf.filter(x => x.group === g.id) })).filter(x => x.l.length);
       body = secs.map(({ g, l }) => `<section class="sbc-gsec" style="--gc:${esc(g.color || '#e8dcc0')}"><h3><i class="fa-solid ${esc(g.icon || 'fa-people-group')}"></i>${esc(g.name)}<small>${l.length}</small></h3>${items(l)}</section>`).join(''); }
     else body = items(Lf);
     const segA = (k, list) => `<span class="seg">${list.map(([v, l, tip]) => `<a data-set="${k}" data-v="${v}" class="${this[k] === v ? 'on' : ''}"${tip ? ` data-tooltip="${tip}"` : ''}>${l}</a>`).join('')}</span>`;
@@ -492,16 +544,63 @@ Hooks.once('init', () => {
   DSC.registerSheet(JournalEntry, ID, ChronicleSheet, { label: 'Chronique (journal illustré)', makeDefault: false });
 });
 Hooks.once('ready', () => {
-  fontsLink();
   game.socket.on(SOCKET, m => { if (m?.t === 'chronShow' && (m.users || []).includes(game.user.id)) showOverlay(m); });
-  const Hh = H(); if (Hh?.registerDayItems) Hh.registerDayItems(({ group, cal, y, m, d }) => game.journal.filter(e => { if (!isChron(e)) return false; if (!game.user.isGM && !e.testUserPermission(game.user, 'OBSERVER')) return false; const x = e.getFlag(ID, 'chron')?.date; return x?.mode === 'horlogia' && (x.prec || 'd') === 'd' && +x.y === y && +x.m === m && +x.d === d && (x.cal || cal.id) === cal.id && (!x.g || x.g === group.id); })
-    .map(e => { const c = chronOf(e); const k = kinds().find(z => z.key === c.kind); return { id: `chron:${e.id}`, name: e.name, icon: 'fa-newspaper', color: k?.color || c.cover.accent || '#e8dcc0', sub: k?.name || c.cover.mast, open: () => e.sheet.render(true) }; }));
+  H()?.registerDayItems?.(chroniclesOnDay);
   globalThis.SidebarManhwaChronicles = { create: createChronicle, kiosk: () => Kiosk.open(), show: showDialog, isChron, chronOf };
 });
-/* le calendrier d'Horlogia et le Kiosque suivent les chroniques ; une fiche ouverte se met à jour (sauf la nôtre pendant la saisie) */
-const touch = e => { if (!isChron(e)) return; for (const a of foundry.applications.instances.values()) { if (a.id === 'horlogia' || a.id === 'sbc-kiosk') a.render(); } };
-Hooks.on('createJournalEntry', touch); Hooks.on('deleteJournalEntry', touch);
-Hooks.on('updateJournalEntry', (e, ch, opts, userId) => { touch(e); const s = e.sheet; if (s instanceof ChronicleSheet && s.rendered && !(opts?.sbcSelf && userId === game.user.id) && !s._dirty) s.render(); });
+/* Horlogia interroge chaque jour du calendrier. Index paresseux des identifiants,
+ * jamais des droits. Vérifier la visibilité et le groupe à chaque demande. */
+let byDay;
+const dayKey = (y, m, d) => `${+y}/${+m}/${+d}`;
+function chroniclesOnDay({ group, cal, y, m, d }) {
+  if (!byDay) {
+    byDay = new Map();
+    for (const e of game.journal.contents) {
+      const date = e.getFlag(ID, 'chron')?.date;
+      if (date?.mode !== 'horlogia' || (date.prec || 'd') !== 'd') continue;
+      const key = dayKey(date.y, date.m, date.d);
+      if (!byDay.has(key)) byDay.set(key, []);
+      byDay.get(key).push(e.id);
+    }
+  }
+  const items = [];
+  for (const id of byDay.get(dayKey(y, m, d)) || []) {
+    const e = game.journal.get(id);
+    if (!e || (!game.user.isGM && !e.testUserPermission(game.user, 'OBSERVER'))) continue;
+    const c = chronOf(e); if (!c) continue;
+    const x = c.date;
+    if ((x.cal || cal.id) !== cal.id || (x.g && x.g !== group.id)) continue;
+    const k = kinds().find(z => z.key === c.kind);
+    items.push({ id: `chron:${e.id}`, name: e.name, icon: 'fa-newspaper', color: k?.color || c.cover.accent || '#e8dcc0', sub: k?.name || c.cover.mast, open: () => e.sheet.render(true) });
+  }
+  return items;
+}
+let pendingViews = false;
+function touch(e, removed = false) {
+  if (!isChron(e) && !removed) return;
+  byDay = undefined;
+  if (pendingViews) return;
+  pendingViews = true;
+  requestAnimationFrame(() => {
+    pendingViews = false;
+    for (const id of ['horlogia', 'sbc-kiosk']) {
+      const app = foundry.applications.instances.get(id);
+      if (app?.rendered) app.render();
+    }
+  });
+}
+Hooks.on('createJournalEntry', e => touch(e));
+Hooks.on('deleteJournalEntry', e => touch(e));
+Hooks.on('updateJournalEntry', (e, ch, opts, userId) => {
+  const flags = ch?.flags?.[ID];
+  const removed = flags?.['-=chron'] !== undefined || flags?.chron === null || ch?.flags?.[`-=${ID}`] !== undefined;
+  touch(e, removed);
+  if (!isChron(e) || (opts?.sbcSelf && userId === game.user.id)) return;
+  // Ne pas demander e.sheet ici. Ce getter peut instancier une fiche encore fermée.
+  for (const s of foundry.applications.instances.values()) {
+    if (s instanceof ChronicleSheet && s.document === e && s.rendered && !s._dirty) s.render();
+  }
+});
 /* bouton « Chronique » et « Kiosque » dans l'onglet Journal */
 Hooks.on('renderJournalDirectory', (app, html) => {
   const root = html instanceof HTMLElement ? html : html?.[0]; const actions = root?.querySelector(':scope > .directory-header .header-actions') ?? root?.querySelector('.directory-header .header-actions'); if (!actions || actions.querySelector('.sbc-newbtn')) return;

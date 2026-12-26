@@ -1,8 +1,8 @@
 {
   "id": "sidebar-manhwa",
   "title": "Interface - Manhwa",
-  "description": "Onglets Playlists, Scènes, Journal, Objets et Chat repensés. Playlists : cartes habillées, étiquettes, vues, favoris, sélection multiple (fondus natifs), réglages par défaut des musiques en cascade (global, dossier, sous-dossier, playlist ; volume, boucle, fondu, mode, tri). Scènes : échelles, cadres par monde, Atlas, recherche, favorites, passages, mémo MJ, fond des cartes ; clic droit simple ou complet ; barres d'outils masquées par défaut. Journal façon Roll20 : fiche « Document » (image, description, notes du MJ, montrer aux joueurs, joueurs / éditeurs, tags, dupliquer / archiver / supprimer), bouton « Document » dans l'onglet, liste simple et rapide, une icône et une couleur par type d'entrée (gérés par le MJ), vignettes, marque « visible des joueurs » ; même habillage pour Objets et Chat, dans la DA du Catalogue. Aucun document n'est modifié. Chroniques : journaux illustrés façon journal papier (couverture portrait ou paysage, gros titre, blocs modifiables, catégories, date du jeu liée au calendrier d'Horlogia, accès par groupes, « Montrer aux joueurs » presque plein écran, Kiosque compact : filtres Jour / Mois / Année cumulables, regroupement par date, liste ou grille S/M/L ; réglages en onglets ; police, taille, couleur et surligneur directement dans la barre de l'éditeur).",
-  "version": "1.40.0",
+  "description": "Interface Manhwa pour Foundry VTT 13. Scènes et Atlas avec recherche, favoris, mémo MJ, fonds de carte, ambiances, transitions et titre à l’arrivée. Playlists avec sélection multiple, étiquettes, fondus et réglages par dossier. Journal classique et Codex avec groupes, icônes et préférences de présentation. Documents, Chroniques, Kiosque et chat. Chargement des vignettes à la demande.",
+  "version": "1.41.0",
   "authors": [
     {
       "name": "Bastien"

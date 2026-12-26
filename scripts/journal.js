@@ -39,11 +39,26 @@ function reframe(doc) { for (const li of document.querySelectorAll(`li.directory
 Hooks.on("updateActor", (d, ch) => { if (foundry.utils.hasProperty(ch, "system.portrait")) reframe(d); });
 Hooks.on("updateItem", (d, ch) => { if (!d.parent && (foundry.utils.hasProperty(ch, "system.imgPos") || foundry.utils.hasProperty(ch, "system.category"))) reframe(d); });
 Hooks.on("updateJournalEntry", (d, ch) => { if (foundry.utils.hasProperty(ch, `flags.${ID}.thumbPos`)) reframe(d); });
-/* image d'un document changée (page Image créée / modifiée / supprimée) : la liste du journal ne se redessine pas d'elle-même pour une page → on oublie l'ancienne vignette et on redessine (1.19.1) */
-const journalSoon = (() => { let t = null; return () => { clearTimeout(t); t = setTimeout(() => ui.journal?.render(), 80); }; })();
-Hooks.on("updateJournalEntryPage", (p, ch) => { if (p.type === "image" && ("src" in ch || "type" in ch)) { forgetThumb(p.src); journalSoon(); } });
-Hooks.on("createJournalEntryPage", p => { if (p.type === "image") journalSoon(); });
-Hooks.on("deleteJournalEntryPage", p => { if (p.type === "image") journalSoon(); });
+/* Une modification de page image ne nécessite pas de reconstruire tout le répertoire.
+ * Les nœuds absents (dossier non rendu) seront décorés par le prochain rendu normal. */
+const dirtyImages = new Set();
+function refreshImage(page) {
+  const id = page.parent?.id;
+  if (!id || !G('jEnabled')) return;
+  if (!dirtyImages.size) requestAnimationFrame(() => {
+    const ids = [...dirtyImages]; dirtyImages.clear();
+    for (const id of ids) {
+      const entry = game.journal.get(id); if (!entry) continue;
+      for (const li of document.querySelectorAll(`.sbj li.directory-item.entry[data-entry-id="${id}"]`)) {
+        journalEntry(li, entry); compactEntry(li);
+      }
+    }
+  });
+  dirtyImages.add(id);
+}
+Hooks.on("updateJournalEntryPage", (p, ch) => { if ("type" in ch || (p.type === "image" && "src" in ch)) { if (p.src) forgetThumb(p.src); refreshImage(p); } });
+Hooks.on("createJournalEntryPage", p => { if (p.type === "image") refreshImage(p); });
+Hooks.on("deleteJournalEntryPage", p => { if (p.type === "image") refreshImage(p); });
 /* même chose pour un portrait d'acteur ou une image d'objet remplacés sous le même chemin */
 Hooks.on("updateActor", (d, ch) => { if ("img" in ch) forgetThumb(d.img); });
 Hooks.on("updateItem", (d, ch) => { if (!d.parent && "img" in ch) forgetThumb(d.img); });
@@ -67,7 +82,7 @@ function applyFolderFont(v = null) { const g = k => v?.[k] ?? G(k), f = FOLDER_F
   st.setProperty('--sbj-ff', f[1]); st.setProperty('--sbj-ffk', String(f[2])); st.setProperty('--sbj-fts', pc('jFolderText', 100));
   st.setProperty('--sbj-sh2', pc('jSubH', 90)); st.setProperty('--sbj-st2', pc('jSubText', 100)); st.setProperty('--sbj-sh3', pc('jSub2H', 85)); st.setProperty('--sbj-st3', pc('jSub2Text', 100));
   if (v) { for (const [app, k] of [[ui.journal, 'jFolderHJournal'], [ui.items, 'jFolderHItems'], [ui.actors, 'jFolderHActors']]) app?.element?.style.setProperty('--sbj-fh', `${Number(g(k)) || 32}px`); }
-  applyLayout(g); refitFolders(); }
+  applyLayout(g); }
 /* ---------- lisibilité des listes (1.18) : largeur de la barre, retrait des sous-dossiers, permissions sur la vignette, noms sur 2 lignes ---------- */
 export const PERM_MODES = { pic: 'Sur la vignette (le nom garde toute la largeur)', under: 'Sous le nom', row: 'À droite du nom (Foundry)' };
 const W_MIN = 300, W_MAX = 760;
@@ -77,30 +92,80 @@ function applyLayout(g = G) { const H = document.documentElement.classList, st =
   H.toggle('sbj-nosticky', g('jSticky') === false);   /* Foundry v13 colle les dossiers ouverts en haut de la liste pendant le défilement */
   st.setProperty('--sbj-nl', String(Math.max(1, Math.min(3, Number(g('jNameLines')) || 2)))); st.setProperty('--sbj-ind', `${Math.max(4, Math.min(30, Number(g('jIndent')) || 12))}px`);
   setSidebarWidth(g('sbWidth'));
-  if (pm !== (applyLayout._pm ?? pm)) for (const app of [ui.journal, ui.items, ui.actors]) app?.render?.(); applyLayout._pm = pm;
-  for (const app of [ui.journal, ui.items, ui.actors]) if (app?.element) compactAll(app.element); }
+  const changed = applyLayout._pm != null && applyLayout._pm !== pm;
+  applyLayout._pm = pm;
+  if (changed) for (const root of document.querySelectorAll('.sbj, .sbi, .sba')) compactAll(root);
+}
 function setSidebarWidth(w) { const sb = document.getElementById('sidebar'); if (sb) sb.style.setProperty('--sidebar-width', `${clampW(w)}px`); }
 /* une entrée de liste : la vignette reçoit l'œil, les carrés de permission (module Permission Viewer) et l'étiquette (PNJ, type) → le nom garde la place */
-const PERM_SEL = ':scope > .ownership-viewer, :scope > .permissions, :scope > .sbj-meta .ownership-viewer, :scope .sbj-txt .ownership-viewer';
-function compactEntry(li) { if (!li?.isConnected) return; const pm = PERM_MODES[G('jPerm')] ? G('jPerm') : 'pic'; if (pm === 'row') return;
+const permissionMode = () => applyLayout._pm ?? (PERM_MODES[G('jPerm')] ? G('jPerm') : 'pic');
+function compactEntry(li, pm = permissionMode()) {
+  if (!li || pm === 'row') return;
   const name = li.querySelector('.entry-name'); const meta = li.querySelector('.sbj-meta'); const ovs = [...li.querySelectorAll('.ownership-viewer, :scope > .permissions')];
   if (pm === 'pic') {
     let pic = li.querySelector(':scope > .sbj-pic');
-    if (!pic) { const lead = li.querySelector(':scope > img.thumbnail:not([hidden]), :scope > img.sbj-thumb, :scope > .sbj-ic, :scope > .sbj-frame'); if (!lead || getComputedStyle(lead).display === 'none') { const alt = li.querySelector(':scope > img.sbj-thumb, :scope > .sbj-ic, :scope > img.thumbnail, :scope > .sbj-frame'); if (!alt) return; pic = document.createElement('span'); pic.className = 'sbj-pic'; alt.before(pic); pic.append(alt); } else { pic = document.createElement('span'); pic.className = 'sbj-pic'; lead.before(pic); pic.append(lead); } }
+    if (!pic) {
+      // La vignette Journal est prioritaire sur les images ajoutées par d'autres modules.
+      const lead = li.querySelector(':scope > .sbj-thumb, :scope > .sbj-ic, :scope > .sbj-frame')
+        ?? li.querySelector(':scope > img.thumbnail:not([hidden])');
+      if (!lead) return;
+      pic = document.createElement('span'); pic.className = 'sbj-pic'; lead.before(pic); pic.append(lead);
+    }
     for (const el of [...(meta?.querySelectorAll('.sbj-eye, .sbj-kind') || []), ...ovs]) if (el.parentElement !== pic) { if (el.classList.contains('sbj-kind') && !el.dataset.tooltip) el.dataset.tooltip = el.textContent.trim(); pic.append(el); }
   } else {   /* sous le nom */
     if (!name) return; let txt = li.querySelector(':scope > .sbj-txt'); if (!txt) { txt = document.createElement('span'); txt.className = 'sbj-txt'; name.before(txt); txt.append(name); }
     let sub = txt.querySelector(':scope > .sbj-sub'); if (!sub) { sub = document.createElement('span'); sub.className = 'sbj-sub'; txt.append(sub); }
     if (meta && meta.parentElement !== sub) sub.append(meta); for (const el of ovs) if (el.parentElement !== sub) sub.append(el);
   } }
-function compactAll(root) { if (!root) return; for (const li of root.querySelectorAll('li.directory-item.entry')) compactEntry(li); }
-/* les carrés de Permission Viewer sont ajoutés par ce module après notre rendu : on les déplace quand ils apparaissent */
-let _cq = new Set(), _ct = 0;
-const queueCompact = li => { if (!li) return; _cq.add(li); if (!_ct) _ct = requestAnimationFrame(() => { _ct = 0; const l = [..._cq]; _cq.clear(); for (const x of l) compactEntry(x); }); };
-Hooks.once('ready', () => { const sb = document.getElementById('sidebar'); if (!sb) return;
-  /* seulement les onglets Journal / Objets / Acteurs (pas les playlists, redessinées à chaque lecture) */
-  const inTabs = n => { for (const a of [ui.journal, ui.items, ui.actors]) { const e = a?.element; if (e instanceof HTMLElement && (e === n || e.contains(n) || n.contains(e))) return true; } return false; };
-  new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) { if (n.nodeType !== 1 || !inTabs(n)) continue; if (n.matches?.('.ownership-viewer, .permissions')) queueCompact(n.closest('li.directory-item.entry')); else if (n.matches?.('li.directory-item.entry')) queueCompact(n); else if (n.querySelectorAll) for (const li of n.querySelectorAll('li.directory-item.entry')) queueCompact(li); } }).observe(sb, { childList: true, subtree: true });
+/* Observer seulement les ajouts tardifs de Permission Viewer dans la liste active.
+ * Les lignes initiales sont déjà traitées par le hook de rendu. */
+const permObservers = new WeakMap();
+const lastModes = new WeakMap();
+function compactAll(root, enabled = true) {
+  const pm = enabled ? permissionMode() : 'row';
+  const list = root.querySelector('.directory-list') || root;
+  permObservers.get(root)?.disconnect();
+  // Lors d'un changement de mode, restituer les éléments existants, y compris ceux
+  // des autres modules, sans déclencher le rendu des trois répertoires.
+  const prev = lastModes.get(root);
+  if (prev === 'pic' && pm !== prev) {
+    for (const pic of list.querySelectorAll('li.entry > .sbj-pic')) {
+      const li = pic.parentElement, meta = li.querySelector('.sbj-meta');
+      for (const mark of pic.querySelectorAll(':scope > .sbj-eye, :scope > .sbj-kind')) meta?.append(mark);
+      for (const perm of pic.querySelectorAll(':scope > .permissions, :scope > .ownership-viewer')) li.append(perm);
+      pic.replaceWith(...pic.childNodes);
+    }
+  } else if (prev === 'under' && pm !== prev) {
+    for (const txt of list.querySelectorAll('li.entry > .sbj-txt')) {
+      const sub = txt.querySelector(':scope > .sbj-sub');
+      if (sub) sub.replaceWith(...sub.childNodes);
+      txt.replaceWith(...txt.childNodes);
+    }
+  }
+  lastModes.set(root, pm);
+  if (pm === 'row') return;
+  for (const li of list.querySelectorAll('li.directory-item.entry')) compactEntry(li, pm);
+  let observer = permObservers.get(root);
+  if (!observer) {
+    observer = new MutationObserver(records => {
+      const changed = new Set();
+      for (const record of records) {
+        if (record.target.matches?.('.sbj-pic, .sbj-sub')) continue;
+        for (const n of record.addedNodes) {
+          if (n.nodeType !== 1 || !n.isConnected) continue;
+          if (n.matches('li.directory-item.entry')) { changed.add(n); continue; }
+          if (!n.matches('.ownership-viewer, .permissions')) continue;
+          const li = n.closest('li.directory-item.entry');
+          if (li && !n.parentElement.matches('.sbj-pic, .sbj-sub')) changed.add(li);
+        }
+      }
+      for (const li of changed) compactEntry(li);
+    });
+    permObservers.set(root, observer);
+  }
+  observer.observe(list, { childList: true, subtree: true });
+}
+Hooks.once('ready', () => {
   /* poignée : glisser le bord gauche de la barre pour la redimensionner (comme Roll20), double clic = largeur par défaut */
   const content = document.getElementById('sidebar-content'); if (!content || content.querySelector(':scope > .sbm-resize')) return;
   const grip = document.createElement('div'); grip.className = 'sbm-resize'; grip.dataset.tooltip = 'Glisser pour élargir la barre (double clic : largeur par défaut)'; grip.dataset.tooltipDirection = 'LEFT'; content.prepend(grip);
@@ -109,38 +174,60 @@ Hooks.once('ready', () => { const sb = document.getElementById('sidebar'); if (!
     const up = async () => { grip.removeEventListener('pointermove', mv); grip.classList.remove('drag'); if (w !== w0) await game.settings.set(ID, 'sbWidth', w); };
     grip.addEventListener('pointermove', mv); grip.addEventListener('pointerup', up, { once: true }); grip.addEventListener('pointercancel', up, { once: true }); });
   grip.addEventListener('dblclick', () => game.settings.set(ID, 'sbWidth', FOLDER_DEFAULTS.sbWidth)); });
-const refitFolders = () => requestAnimationFrame(() => { for (const app of [ui.journal, ui.items, ui.actors]) if (app?.element) fitFolderNames(app.element); });
-/* le texte du nom dans son propre span (coupé proprement par « … » s'il déborde) */
+/* Le nom reste dans son propre span pour le Codex. Le CSS gère le retour à la ligne. */
 function wrapFolderNames(root) { for (const h of root.querySelectorAll('li.folder > header .folder-name, li.folder > header h3')) { if (h.querySelector(':scope > .sbj-fn')) continue;
   for (const n of [...h.childNodes]) if (n.nodeType === 3 && n.textContent.trim()) { const sp = document.createElement('span'); sp.className = 'sbj-fn'; sp.lang = game.i18n?.lang || 'fr'; /* césure correcte des noms longs */ sp.textContent = n.textContent.trim(); n.replaceWith(sp); } }
-  fitFolderNames(root); if (!root._sbjRO) { root._sbjRO = new ResizeObserver(() => fitFolderNames(root)); root._sbjRO.observe(root); } }
-/* 1.31.2 : un nom de dossier trop long passe à la ligne, dans tous les modes, sans jamais être réduit (plus de réduction ni de « … ») */
-function fitFolderNames(root) { for (const sp of root.querySelectorAll('.sbj-fn')) { sp.classList.remove('sbj-fn2'); sp.style.fontSize = ''; } }
-
+}
 /* ---------- Journal ---------- */
+// Conserver les nœuds (vignettes décodées et permissions externes) lors des rendus partiels.
+function journalEntry(li, e) {
+  const k = kindOf(e), th = thumbOf(e), color = k?.color ?? '#8d99ae';
+  const shared = game.user.isGM && sharedWithPlayers(e);
+  let lead = li.querySelector('.sbj-ic, .sbj-thumb');
+  if (!lead || lead.matches('img') !== !!th) {
+    const next = th ? mk('<img class="sbj-thumb" alt="" loading="lazy" decoding="async">')
+                    : mk('<span class="sbj-ic"><i></i></span>');
+    if (lead) (lead.closest('.sbj-frame') || lead).replaceWith(next);
+    else li.prepend(next);
+    lead = next;
+  }
+  lead.style.setProperty('--c', color);
+  if (th) {
+    const src = bust(th);
+    if ((lead.dataset.sbmo || lead.getAttribute('src')) !== src) {
+      delete lead.dataset.sbmo; lead.src = src;
+    }
+    frameThumb(lead, framingOf(e));
+  } else lead.firstElementChild.className = 'fa-solid ' + (k?.icon ?? 'fa-file-lines');
+  setMeta(li, k, shared);
+  li.style.setProperty('--c', color);
+  li.classList.toggle('sbj-hidden', game.user.isGM && !shared);
+}
+function setMeta(li, k, shared) {
+  let meta = li.querySelector('.sbj-meta');
+  if (!meta) {
+    meta = mk('<span class="sbj-meta"></span>');
+    const name = li.querySelector('.entry-name');
+    name ? name.after(meta) : li.append(meta);
+  }
+  const key = JSON.stringify([k?.name, k?.color, game.user.isGM, shared]);
+  if (meta._sbjKey === key) return;
+  meta._sbjKey = key;
+  for (const mark of li.querySelectorAll('.sbj-kind, .sbj-eye')) mark.remove();
+  if (k) meta.append(mk(`<small class="sbj-kind" style="--c:${esc(k.color)}">${esc(k.name)}</small>`));
+  if (game.user.isGM) meta.append(mk(shared ? '<i class="fa-solid fa-eye sbj-eye" data-tooltip="Visible des joueurs"></i>' : '<i class="fa-solid fa-eye-slash sbj-eye off" data-tooltip="MJ seulement"></i>'));
+}
 function enhanceJournal(root) {
   if (!root) return;
-  if (!G('jEnabled')) { root.classList.remove('sbj'); return; }
+  if (!G('jEnabled')) { root.classList.remove('sbj'); compactAll(root, false); return; }
   root.classList.add('sbj');
   root.classList.toggle('sbj-gm', game.user.isGM); root.style.setProperty('--sbj-ic', `${Number(G('jIconJournal')) || 26}px`); root.style.setProperty('--sbj-fh', `${Number(G('jFolderHJournal')) || 32}px`);
   for (const li of root.querySelectorAll('li.directory-item.entry')) {
-    const e = game.journal.get(li.dataset.entryId); if (!e) continue;
-    li.querySelector(':scope > .sbj-ic, :scope > .sbj-thumb, :scope > .sbj-pic, :scope > .sbj-frame')?.remove(); li.querySelector(':scope > .sbj-meta')?.remove();
-    const k = kindOf(e); const th = thumbOf(e);
-    const lead = th ? mk(`<img class="sbj-thumb" alt="" loading="lazy" decoding="async" style="--c:${esc(k?.color ?? '#8d99ae')}">`) : mk(`<span class="sbj-ic" style="--c:${esc(k?.color ?? '#8d99ae')}"><i class="fa-solid ${esc(k?.icon ?? 'fa-file-lines')}"></i></span>`);
-    if (th) lead.src = bust(th);
-    li.prepend(lead);
-    const name = li.querySelector('.entry-name');
-    const meta = mk(`<span class="sbj-meta">${k ? `<small class="sbj-kind" style="--c:${esc(k.color)}">${esc(k.name)}</small>` : ''}${game.user.isGM ? (sharedWithPlayers(e) ? '<i class="fa-solid fa-eye sbj-eye" data-tooltip="Visible des joueurs"></i>' : '<i class="fa-solid fa-eye-slash sbj-eye off" data-tooltip="MJ seulement"></i>') : ''}</span>`);
-    name ? name.after(meta) : li.append(meta);
-    li.style.setProperty('--c', k?.color ?? '#8d99ae');
-    li.classList.toggle('sbj-hidden', game.user.isGM && !sharedWithPlayers(e));
-    if (th) frameThumb(lead, framingOf(e));
+    const e = game.journal.get(li.dataset.entryId); if (e) journalEntry(li, e);
   }
   for (const li of root.querySelectorAll('li.directory-item.folder')) {
     const f = game.folders.get(li.dataset.folderId); if (!f) continue;
     li.style.setProperty('--fc', f.color?.css ?? f.color ?? '#4a5a80');
-    const h = li.querySelector(':scope > header .folder-name'); if (h && !h.querySelector('.sbj-n')) { const n = f.contents.length + f.children.reduce((a, c) => a + (c.folder?.contents.length ?? 0), 0); h.append(mk(`<b class="sbj-n">${n}</b>`)); }
   }
   wrapFolderNames(root); compactAll(root);
   /* bouton réglages des types (MJ) dans la recherche */
@@ -208,7 +295,12 @@ async function openKinds() {
       const outs = () => { el.querySelector('[data-out="w"]').textContent = `${el.querySelector('[name="sbWidth"]').value} px`; el.querySelector('[data-out="ind"]').textContent = `${el.querySelector('[name="jIndent"]').value} px`; el.querySelector('[data-out="nl"]').textContent = el.querySelector('[name="jNameLines"]').value; for (const [k, n] of [['j', 'jIconJournal'], ['i', 'jIconItems'], ['a', 'jIconActors'], ['fj', 'jFolderHJournal'], ['fi', 'jFolderHItems'], ['fa', 'jFolderHActors'], ['ft', 'jFolderText'], ['s1', 'jSubH'], ['s2', 'jSubText'], ['s3', 'jSub2H'], ['s4', 'jSub2Text']]) el.querySelector(`[data-out="${k}"]`).textContent = `${el.querySelector(`[name="${n}"]`).value} ${/^(ft|s\d)$/.test(k) ? '%' : 'px'}`; };
       /* aperçu en direct dans la barre latérale */
       const live = () => { const v = { jSticky: el.querySelector('[name="jSticky"]').checked, jPerm: el.querySelector('[name="jPerm"]').value, jFolderFont: el.querySelector('[name="jFolderFont"]').value, jFolderMode: el.querySelector('[name="jFolderMode"]').value, jFolderUniform: el.querySelector('[name="jFolderUniform"]').checked }; for (const n of SIZE_KEYS) v[n] = Number(el.querySelector(`[name="${n}"]`).value); applyFolderFont(v); };
-      el.addEventListener('input', () => { outs(); live(); }); el.addEventListener('change', live); outs();
+      el.addEventListener('input', e => {
+        const name = e.target.name;
+        if (SIZE_KEYS.includes(name)) outs();
+        else if (!['jSticky', 'jPerm', 'jFolderFont', 'jFolderMode', 'jFolderUniform'].includes(name)) return;
+        live();
+      }); outs();
       el.addEventListener('input', e => { const r = e.target.closest('.sbj-krow'); if (!r) return; const i = r.dataset.i; const p = r.querySelector('.sbj-kprev'); p.style.setProperty('--c', r.querySelector(`[name="c${i}"]`).value); p.firstElementChild.className = `fa-solid ${r.querySelector(`[name="i${i}"]`).value.trim() || 'fa-file-lines'}`; });
       el.querySelector('.sbj-add').addEventListener('click', e => { e.preventDefault(); const i = el.querySelectorAll('.sbj-krow').length; list.push({ key: `k${Date.now().toString(36)}`, name: '', icon: 'fa-star', color: '#8d99ae' }); el.querySelector('.sbj-klist').append(mk(row(list[i], i))); }); } });
   if (res === 'reset') { for (const [k, d] of Object.entries(FOLDER_DEFAULTS)) if (G(k) !== d) await game.settings.set(ID, k, d); applyFolderFont(); ui.journal?.render(); ui.items?.render(); ui.actors?.render(); ui.notifications.info('Sidebar Manhwa : tailles et police des dossiers remises par défaut.'); return; }
@@ -216,7 +308,7 @@ async function openKinds() {
   const out = [];
   el.querySelectorAll('.sbj-krow').forEach(r => { const i = r.dataset.i; const k = list[i]; if (!k || r.querySelector(`[name="d${i}"]`).checked) return; const name = r.querySelector(`[name="n${i}"]`).value.trim(); if (!name) return;
     out.push({ key: k.key, name, icon: r.querySelector(`[name="i${i}"]`).value.trim() || 'fa-file-lines', color: r.querySelector(`[name="c${i}"]`).value }); });
-  await game.settings.set(ID, 'jKinds', out);
+  if (JSON.stringify(kinds()) !== JSON.stringify(out)) await game.settings.set(ID, 'jKinds', out);
   const v = n => el.querySelector(`[name="${n}"]`).checked;
   if (G('jItems') !== v('jItems')) await game.settings.set(ID, 'jItems', v('jItems'));
   { const cs = el.querySelector('[name="jChatStyle"]').value; if (game.user.isGM && G('jChatTheme') !== cs) await game.settings.set(ID, 'jChatTheme', cs); }
@@ -231,12 +323,15 @@ async function openKinds() {
 }
 
 /* ---------- Objets & Chat : classes d'habillage ---------- */
-function enhanceItems(root) { if (!root) return; frameAll(root, game.items); wrapFolderNames(root); if (G('jItems')) requestAnimationFrame(() => compactAll(root)); root.style.setProperty('--sbj-fh', `${Number(G('jFolderHItems')) || 32}px`); root.classList.toggle('sbi', !!G('jItems')); root.style.setProperty('--sbj-ic', `${Number(G('jIconItems')) || 26}px`); for (const li of root.querySelectorAll('li.directory-item.folder')) { const f = game.folders.get(li.dataset.folderId); if (f) li.style.setProperty('--fc', f.color?.css ?? f.color ?? '#4a5a80'); } }
+function enhanceItems(root) { if (!root) return; frameAll(root, game.items); wrapFolderNames(root); compactAll(root, G('jItems')); root.style.setProperty('--sbj-fh', `${Number(G('jFolderHItems')) || 32}px`); root.classList.toggle('sbi', !!G('jItems')); root.style.setProperty('--sbj-ic', `${Number(G('jIconItems')) || 26}px`); for (const li of root.querySelectorAll('li.directory-item.folder')) { const f = game.folders.get(li.dataset.folderId); if (f) li.style.setProperty('--fc', f.color?.css ?? f.color ?? '#4a5a80'); } }
 function enhanceActors(root) { if (!root) return; frameAll(root, game.actors); wrapFolderNames(root); root.style.setProperty('--sbj-fh', `${Number(G('jFolderHActors')) || 32}px`); root.classList.toggle('sba', !!G('jActors')); root.style.setProperty('--sbj-ic', `${Number(G('jIconActors')) || 32}px`);
-  if (!G('jActors')) return;
+  if (!G('jActors')) { compactAll(root, false); return; }
   for (const li of root.querySelectorAll('li.directory-item.folder')) { const f = game.folders.get(li.dataset.folderId); if (f) li.style.setProperty('--fc', f.color?.css ?? f.color ?? '#4a5a80'); }
-  for (const li of root.querySelectorAll('li.directory-item.entry')) { const a = game.actors.get(li.dataset.entryId); if (!a) continue; li.querySelector(':scope > .sbj-meta')?.remove(); const name = li.querySelector('.entry-name');
-    const meta = mk(`<span class="sbj-meta">${game.users.some(u => !u.isGM && u.character?.id === a.id) ? '<small class="sbj-kind" style="--c:#5eead4">Joueur</small>' : ''}${game.user.isGM ? (sharedWithPlayers(a) ? '<i class="fa-solid fa-eye sbj-eye" data-tooltip="Visible des joueurs"></i>' : '<i class="fa-solid fa-eye-slash sbj-eye off" data-tooltip="MJ seulement"></i>') : ''}</span>`); name ? name.after(meta) : li.append(meta); }
+  const players = new Set(game.users.filter(u => !u.isGM && u.character).map(u => u.character.id));
+  for (const li of root.querySelectorAll('li.directory-item.entry')) {
+    const a = game.actors.get(li.dataset.entryId); if (!a) continue;
+    setMeta(li, players.has(a.id) ? {name: 'Joueur', color: '#5eead4'} : null, game.user.isGM && sharedWithPlayers(a));
+  }
   compactAll(root);
 }
 /* styles du chat (classe sbc-<style> à côté de sbc) */
@@ -244,35 +339,101 @@ export const CHAT_STYLES = { foundry: 'Foundry (par défaut, sans habillage)', n
 /* style en vigueur : « Parchemin » (avant 1.20) = Fantasy claire ; l'ancienne case « Même habillage pour le Chat » décochée = Foundry */
 /* 1.35 : le thème du chat est choisi par le MJ pour tout le monde (réglage monde) ; l'ancien choix personnel ne sert plus qu'à la reprise */
 const chatStyle = () => { const w = G('jChatTheme'); if (w && CHAT_STYLES[w]) return w; if (!G('jChat')) return 'foundry'; const v = G('jChatStyle') || 'neon'; return v === 'parchemin' ? 'claire' : (CHAT_STYLES[v] ? v : 'neon'); };
-function styleChat(el) { if (!el) return; const st = chatStyle(), on = st !== 'foundry'; el.classList.toggle('sbc', on); for (const k of Object.keys(CHAT_STYLES)) el.classList.toggle(`sbc-${k}`, on && st === k); el.classList.remove('sbc-parchemin'); }
-function enhanceChat(root) { styleChat(root); fixAll(root); }
-const applyChat = () => { for (const s of ['#chat', '#chat-notifications', '#chat-popout', '.chat-popout']) document.querySelectorAll(s).forEach(el => { styleChat(el); fixAll(el); }); };
+const chatRoots = new WeakMap();
+const CHAT_ROOTS = '#chat, #chat-notifications, #chat-popout, .chat-popout';
+function applyChat() {
+  const st = chatStyle();
+  for (const root of document.querySelectorAll(CHAT_ROOTS)) {
+    const prev = chatRoots.get(root);
+    if (prev?.style === st && (st === 'foundry' || root.classList.contains('sbc-' + st))) continue;
+    prev?.messages?.disconnect();
+    prev?.visible?.disconnect();
+    // Seul un changement de thème invalide les couleurs déjà corrigées.
+    restoreContrast(root);
+    root.classList.toggle('sbc', st !== 'foundry');
+    for (const k of Object.keys(CHAT_STYLES)) root.classList.toggle('sbc-' + k, st !== 'foundry' && st === k);
+    root.classList.remove('sbc-parchemin');
+    const state = { style: st };
+    chatRoots.set(root, state);
+    if (st === 'foundry') continue;
+    // Le navigateur signale l'entrée effective dans le fil, même après un défilement
+    // ou l'ouverture de l'onglet. Chaque message est libéré dès ce premier contrôle.
+    const visible = state.visible = new IntersectionObserver(entries => {
+      if (chatRoots.get(root) !== state) return;
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting || !target.isConnected) continue;
+        visible.unobserve(target);
+        if (target.closest(CHAT_ROOTS) === root) fixContrast(target);
+      }
+    });
+    function track(node, added) {
+      if (node.nodeType !== 1) return;
+      const messages = node.matches('.chat-message') ? [node] : node.querySelectorAll('.chat-message');
+      for (const m of messages) {
+        if (added) visible.observe(m);
+        else visible.unobserve(m);
+      }
+    }
+    const messages = state.messages = new MutationObserver(records => {
+      for (const rec of records) {
+        for (const n of rec.removedNodes) track(n, false);
+        for (const n of rec.addedNodes) track(n, true);
+      }
+    });
+    messages.observe(root, { subtree: true, childList: true });
+    track(root, true);
+  }
+}
 /* ---- lisibilité : un texte écrit en dur pour le parchemin de Foundry (sombre sur clair) devient illisible sur un style sombre, et inversement.
    Après l'affichage, chaque texte du message est comparé à son fond réel ; sous un contraste de 3:1 il prend la couleur lisible du style. */
 const rgb = c => { const m = String(c || '').match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; };
 const hexRgb = h => { h = String(h || '').trim(); if (h.startsWith('rgb')) return rgb(h); const m = h.match(/^#([0-9a-f]{3,8})$/i); if (!m) return null; let x = m[1]; if (x.length <= 4) x = [...x].map(c => c + c).join(''); const n = parseInt(x.slice(0, 6), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255, x.length === 8 ? parseInt(x.slice(6), 16) / 255 : 1]; };
 const lum = c => { const f = v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }; return .2126 * f(c[0]) + .7152 * f(c[1]) + .0722 * f(c[2]); };
 const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
-function bgAt(el, msg) {
-  for (let e = el; e && e !== msg; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.backgroundImage && cs.backgroundImage !== 'none' && !/gradient/.test(cs.backgroundImage)) return null; const c = rgb(cs.backgroundColor); if (c && c[3] >= .55) return c; }
-  return hexRgb(getComputedStyle(msg).getPropertyValue('--sbc-bg'));
-}
-function fixContrast(msg) {
-  if (!msg?.isConnected) return;
-  for (const e of msg.querySelectorAll('[data-sbc-fix]')) { const o = e.dataset.sbcFix; e.style.removeProperty('color'); if (o && o !== '-') e.style.color = o; delete e.dataset.sbcFix; }
-  if (!msg.closest('.sbc')) return;
-  const els = [msg.querySelector('.message-header'), ...msg.querySelectorAll('.message-header *, .message-content, .message-content *')].filter(Boolean).slice(0, 400);
-  for (const e of els) {
-    if (!e.childNodes.length || ![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
-    const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || cs.display === 'none') continue;
-    const fg = rgb(cs.color), bg = bgAt(e, msg); if (!fg || !bg || fg[3] < .2) continue;
-    if (ratio(fg, bg) >= 3) continue;
-    const orig = e.style.color || '-'; e.style.setProperty('color', lum(bg) > .35 ? '#1f170d' : '#eef1fb', 'important'); e.dataset.sbcFix = orig;
+function restoreContrast(root) {
+  for (const e of root.querySelectorAll('[data-sbc-fix]')) {
+    const value = e.dataset.sbcFix;
+    if (value && value !== '-') e.style.setProperty('color', value, e.dataset.sbcFixPriority || '');
+    else e.style.removeProperty('color');
+    delete e.dataset.sbcFix; delete e.dataset.sbcFixPriority;
   }
 }
-function fixAll(root) { requestAnimationFrame(() => { for (const m of (root || document).querySelectorAll('.chat-message')) fixContrast(m); }); }
-/* messagerie : mes messages à droite ; contrôle de lisibilité une fois le message dans la page */
-Hooks.on('renderChatMessageHTML', (msg, html) => { const el = html instanceof HTMLElement ? html : html?.[0]; if (!el) return; if ((msg.author?.id ?? msg.user?.id) === game.user.id) el.classList.add('sbc-mine'); let n = 0; const tick = () => { if (el.isConnected) return fixContrast(el); if (n++ < 20) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+function fixContrast(msg) {
+  if (!msg.isConnected || !msg.closest('.sbc')) return;
+  restoreContrast(msg);
+  // Partager le fond calculé entre les descendants du même bloc et séparer lectures et écritures.
+  const backgrounds = new Map([[msg, hexRgb(getComputedStyle(msg).getPropertyValue('--sbc-bg'))]]);
+  function background(el, cs) {
+    if (!el || backgrounds.has(el)) return backgrounds.get(el);
+    cs ??= getComputedStyle(el);
+    const img = cs.backgroundImage, c = rgb(cs.backgroundColor);
+    const bg = img && img !== 'none' && !/gradient/.test(img) ? null
+      : c && c[3] >= .55 ? c : background(el.parentElement);
+    backgrounds.set(el, bg);
+    return bg;
+  }
+  const fixes = [];
+  const els = msg.querySelectorAll('.message-header, .message-header *, .message-content, .message-content *');
+  for (let i = 0; i < Math.min(els.length, 400); i++) {
+    const e = els[i];
+    if (![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
+    const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+    const fg = rgb(cs.color), bg = background(e, cs);
+    if (fg && bg && fg[3] >= .2 && ratio(fg, bg) < 3) fixes.push([e, lum(bg) > .35 ? '#1f170d' : '#eef1fb']);
+  }
+  for (const [e, color] of fixes) {
+    e.dataset.sbcFix = e.style.color || '-';
+    const priority = e.style.getPropertyPriority('color');
+    if (priority) e.dataset.sbcFixPriority = priority;
+    e.style.setProperty('color', color, 'important');
+  }
+}
+Hooks.on('renderChatMessageHTML', (msg, html) => {
+  const el = html instanceof HTMLElement ? html : html?.[0]; if (!el) return;
+  el.classList.toggle('sbc-mine', (msg.author?.id ?? msg.user?.id) === game.user.id);
+  // Une mise à jour en place ne produit pas nécessairement un nouveau nœud.
+  if (el.isConnected) chatRoots.get(el.closest(CHAT_ROOTS))?.visible?.observe(el);
+});
 
 /* ---------- branchements ---------- */
 Hooks.once('init', () => {
@@ -343,7 +504,7 @@ globalThis.SidebarManhwaJournal = { kinds, openKinds, pickKind };
 document.addEventListener('pointerover', ev => {
   const el = ev.target?.closest?.('#sidebar .entry-name, #sidebar .folder-name, #sidebar .document-name');
   if (!el || el.dataset.tooltip) return;
-  const txt = (el.querySelector('a, span:not(.sbj-n)')?.textContent || el.textContent || '').trim().replace(/\s+/g, ' ');
-  const inner = el.querySelector('a') || el;
+  const inner = el.querySelector('.sbj-fn') || el.querySelector('a') || el;
+  const txt = (inner.textContent || '').trim().replace(/\s+/g, ' ');
   if (txt && (inner.scrollWidth > inner.clientWidth + 1 || el.scrollWidth > el.clientWidth + 1 || inner.scrollHeight > inner.clientHeight + 2)) { el.dataset.tooltip = txt; el.dataset.tooltipDirection = 'LEFT'; }
 }, true);

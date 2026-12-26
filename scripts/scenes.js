@@ -1,13 +1,11 @@
-/* Sidebar Manhwa — volet Scènes · v1.4.2
- * Échelles de dossiers (Monde, Région, Zone, Quartier, Intérieur) avec une forme propre à chacune,
- * cadres par monde, image 0–100 %, deux façons de parcourir (Arbre habillé / Atlas) + fil d'Ariane,
- * recherche, filtres, tri, favoris, récentes, passages entre scènes, mémo MJ en appui long.
- * Aucune scène n'est modifiée : tout vit dans le réglage monde « scStore ».
+/* Sidebar Manhwa — volet Scènes
+ * Cinq échelles, icônes et images de dossiers sur la couleur Foundry.
+ * Arbre et Atlas, filtres, tri, favoris, passages et mémo MJ au survol.
+ * Habillage et annotations partagés via scStore, historique récent local au MJ.
  * Icônes en <span> : Foundry v13 force l'icône dossier sur tout <i> enfant d'un en-tête de dossier replié.
  */
-import { lzAttr, lzSet } from './lazy.js';
+import { lzAttr, lzSet, lazyScan } from './lazy.js';
 import { withLock } from './lock.js';
-import { FRAMES, framePicker, bindFramePicker } from './frames.js';
 import { hourTint } from './scene-fx.js';
 const ID = 'sidebar-manhwa';
 
@@ -18,8 +16,6 @@ const SCALES = {
   quartier: { label: 'Quartier', icon: 'fa-signs-post' },
   interieur: { label: 'Intérieur', icon: 'fa-door-open' }
 };
-/* 1.35 : cadres communs à toute la barre (frames.js) */
-const WORLD_FRAME = [[/eos/, 'or'], [/clockwork/, 'rouage'], [/inertia|nova|hyperion|triangulum/, 'neon'], [/andromeda/, 'vague'], [/cordelia|eryndor|otherworld/, 'pointilles']];
 const RX_INT = /maison|dortoir|interieur|salle|chambre|biblioth|salon|hotel|cafet|batiment|palais|chateau|\bqg\b|centre commercial|gare|carcasse|appartement|bureau|taverne|auberge|boutique|magasin|laboratoire|cave|manoir|temple|eglise|cathedrale|prison|arene|jardin/;
 const RX_QUART = /quartier|district|zone|secteur|^nord|^sud|^est |^est$|^ouest|^centre/;
 const ICON_PICK = ['fa-earth-europe', 'fa-mountain-city', 'fa-map-location-dot', 'fa-signs-post', 'fa-door-open', 'fa-city', 'fa-building',
@@ -45,7 +41,6 @@ const pathOf = doc => chain(doc).map(f => f.name).join(' › ');
 const worldOf = doc => chain(doc)[0] ?? null;
 const childFolders = f => sFolders().filter(x => (x.folder?.id ?? null) === (f?.id ?? null)).sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, 'fr'));
 const scenesIn = f => game.scenes.filter(s => (s.folder?.id ?? null) === (f?.id ?? null));
-function countDeep(f) { let n = scenesIn(f).length; for (const c of childFolders(f)) n += countDeep(c); return n; }
 const G = k => game.settings.get(ID, k);
 const thumbOf = s => s.thumb || s.background?.src || '';
 
@@ -53,11 +48,19 @@ const thumbOf = s => s.thumb || s.background?.src || '';
 let _st = null;
 function normSt(s) { s = foundry.utils.deepClone(s || {}); for (const k of ['folders', 'scenes', 'stats']) s[k] ??= {}; return s; }
 const st = () => (_st ??= normSt(G('scStore')));
-async function saveSt(mut) { return withLock(`set:${ID}.scStore`, async () => { const s = normSt(G('scStore')); await mut(s); _st = s; await game.settings.set(ID, 'scStore', s); }); }   /* lecture + écriture sous verrou */
+async function saveSt(mut) {
+  return withLock(`set:${ID}.scStore`, async () => {
+    const s = normSt(G('scStore'));
+    await mut(s);
+    // Garder l'ancien instantané jusqu'à onChange pour cibler les mises à jour.
+    await game.settings.set(ID, 'scStore', s);
+  });
+}
 const scRec = id => st().scenes[id] ?? {};
 const LS = { mode: `${ID}.sc-mode`, node: `${ID}.sc-node`, viewed: `${ID}.sc-viewed`, pins: `${ID}.sc-pins` };
 const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
-const lsSet = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* stockage local indisponible */ } };
+const activeKey = () => `${ID}.sc-active.${game.world.id}.${game.user.id}`;
 
 /* ---------- échelles & habillage ---------- */
 function guessScale(f) {
@@ -68,31 +71,49 @@ function guessScale(f) {
   if (RX_QUART.test(n)) return 'quartier';
   return d >= 3 ? 'interieur' : 'zone';
 }
-/* 1.35.2 : le cadre automatique d'un monde ne va qu'au dossier du monde lui-même, plus à ses sous-dossiers */
-function guessFrame(f) { const w = worldOf({ folder: f }); if (w && f.folder && worldOf({ folder: f.folder })?.name === w.name) return 'aucun'; const n = norm(w?.name ?? f.name); for (const [re, fr] of WORLD_FRAME) if (re.test(n)) return fr; return 'aucun'; }
-let _dc = new Map();
-const DEF = { scale: '', img: '', op: 40, x: 50, y: 50, angle: 110, icon: '', c1: '', c2: '', accent: '', frame: '', frameSub: '' };
-function applyOwn(d, own) { for (const k of Object.keys(DEF)) if (own?.[k] !== undefined && own[k] !== '' && own[k] !== null) d[k] = own[k]; return d; }
+const _dc = new Map();
+const DEF = { scale: '', img: '', op: 40, x: 50, y: 50, icon: '' };
+const decorKeys = Object.keys(DEF);
+function applyOwn(d, own) {
+  for (const k of decorKeys) {
+    const value = own?.[k];
+    if (value == null || value === '' || (k === 'scale' && !Object.hasOwn(SCALES, value))) continue;
+    d[k] = value;
+  }
+  return d;
+}
 function fDecor(f, withOwn = true) {
   const ck = `${f.id}${withOwn ? '' : '~'}`; if (_dc.has(ck)) return _dc.get(ck);
-  const par = f.folder ? fDecor(f.folder) : null;
-  const d = { ...DEF, scale: guessScale(f), c1: colorOf(f) || par?.c1 || '#3b4266', c2: '', angle: par?.angle ?? 110, frame: par?.frameSub ? (par.frame || 'aucun') : guessFrame(f), frameSub: !!par?.frameSub, op: 40 };   /* le cadre ne passe aux sous-dossiers que si « Appliquer aux sous-dossiers » est coché */
+  const d = { ...DEF, scale: guessScale(f), accent: colorOf(f) || (f.folder && fDecor(f.folder).accent) || '#3b4266' };
   if (withOwn) applyOwn(d, st().folders[f.id]);
   if (!d.icon) d.icon = SCALES[d.scale]?.icon ?? 'fa-folder';
-  if (!d.accent) d.accent = d.c1;
   _dc.set(ck, d); return d;
 }
 const hasImg = d => d.img && d.img !== 'none';
+const imageSources = new WeakMap();
 function setVars(el, d) {
-  el.style.setProperty('--sbs-c1', d.c1);
-  el.style.setProperty('--sbs-c2', d.c2 || `color-mix(in srgb, ${d.c1} 16%, #080a12)`);
-  el.style.setProperty('--sbs-ang', `${d.angle}deg`);
   el.style.setProperty('--sbs-accent', d.accent);
   el.style.setProperty('--sbs-op', String((Number(d.op) || 0) / 100));
   el.style.setProperty('--sbs-pos', `${d.x}% ${d.y}%`);
-  lzSet(el, '--sbs-img', hasImg(d) ? String(d.img) : '');
+  const img = hasImg(d) ? String(d.img) : '';
+  if ((imageSources.get(el) || '') !== img) {
+    lzSet(el, '--sbs-img', img);
+    imageSources.set(el, img);
+  }
 }
-const layers = d => `${hasImg(d) ? '<span class="sbs-bg sbs-x"></span>' : ''}<span class="sbs-tint sbs-x"></span><span class="sbs-fr sbs-x sbfr fr-${FRAMES[d.frame] ? d.frame : 'aucun'}"></span><span class="sbs-wm sbs-x ${iconCls(d.icon)}"></span><span class="sbs-gl sbs-x"></span>`;
+const layers = d => hasImg(d) ? '<span class="sbs-bg sbs-x"></span>' : '';
+
+// Les attributs des vignettes évoluent après chargement. Comparer les sources
+// évite de reconstruire les mêmes éléments et de perdre leur défilement.
+const sources = new WeakMap();
+function setMarkup(el, html) {
+  if (sources.get(el) === html && (!!html === el.hasChildNodes())) return false;
+  el.innerHTML = html;
+  // Les fenêtres détachées ne sont pas dans le #sidebar observé par lazy.js.
+  if (html.includes('data-lzu=') && !el.closest('#sidebar')) lazyScan(el);
+  sources.set(el, html);
+  return true;
+}
 
 /* ---------- état ---------- */
 const S = { text: '', worlds: new Set(), scales: new Set(), nav: false, fav: false, filters: false, focus: null, pinTab: 'fav' };
@@ -103,15 +124,44 @@ function dirApps() {
   for (const a of foundry.applications.instances?.values?.() ?? []) if (isSceneDir(a) && a.rendered) out.add(a);
   return [...out];
 }
-function refresh() { _dc = new Map(); for (const a of dirApps()) enhance(a.element); }
+function eachRoot(fn) {
+  if (!game.user.isGM || !G('scEnabled')) return;
+  for (const app of dirApps()) if (app.element?.classList.contains('sbs')) fn(app.element);
+}
+function setDensity(root) {
+  const size = G('scDensity');
+  for (const d of ['grande', 'moyenne', 'liste']) root.classList.toggle(`sbs-d-${d}`, size === d);
+}
 
 /* ---------- onglet ---------- */
 function enhance(root) {
   if (!root || !game.user.isGM) return;
-  if (!G('scEnabled')) { root.classList.remove('sbs'); return; }
-  _dc = new Map();
+  if (!G('scEnabled')) {
+    if (!root.classList.contains('sbs')) return;
+    // Un rendu partiel peut réutiliser les anciennes lignes.
+    for (const h of root.querySelectorAll('li.folder > header.sbs-card')) {
+      const li = h.parentElement;
+      h.classList.remove('sbs-card', `sbs-${li.dataset.sbsScale}`);
+      delete li.dataset.sbsScale;
+      for (const v of ['top', '--sbs-accent', '--sbs-op', '--sbs-pos']) h.style.removeProperty(v);
+      if (imageSources.get(h)) { lzSet(h, '--sbs-img', ''); imageSources.delete(h); }
+      const nm = h.querySelector('.folder-name'), f = game.folders.get(li.dataset.folderId);
+      if (f && nm && !nm.children.length) nm.textContent = f.name;
+    }
+    for (const li of root.querySelectorAll('li.scene.sbs-sc')) {
+      li.classList.remove('sbs-sc', 'sbs-in');
+      delete li.dataset.sbsMarked;
+      li.style.removeProperty('order');
+      li.style.removeProperty('--sbs-accent');
+    }
+    root.querySelectorAll('.sbs-x').forEach(el => el.remove());
+    root.classList.remove('sbs', 'sbs-atlas-on', 'sbs-panel-on', 'sbs-d-grande', 'sbs-d-moyenne', 'sbs-d-liste');
+    root.querySelectorAll(':scope > .sbs-bar, :scope > .sbs-panel').forEach(el => el.remove());
+    return;
+  }
+  _dc.clear();
   root.classList.add('sbs');
-  for (const d of ['grande', 'moyenne', 'liste']) root.classList.toggle(`sbs-d-${d}`, G('scDensity') === d);
+  setDensity(root);
   root.classList.toggle('sbs-atlas-on', G('scTools') && mode() === 'atlas');
   ensureBar(root);
   decorateTree(root);
@@ -119,28 +169,47 @@ function enhance(root) {
   wireMemo(root);
 }
 
+function decorateFolder(li, f) {
+  const h = li.querySelector(':scope > header'); if (!h || !f) return;
+  const d = fDecor(f);
+  if (li.dataset.sbsScale !== d.scale) {
+    if (li.dataset.sbsScale) h.classList.remove(`sbs-${li.dataset.sbsScale}`);
+    li.dataset.sbsScale = d.scale;
+  }
+  if (!h.classList.contains(`sbs-${d.scale}`)) h.classList.add('sbs-card', `sbs-${d.scale}`);
+  setVars(h, d);
+  const bg = h.querySelector(':scope > .sbs-bg');
+  if (hasImg(d)) { if (!bg) h.insertAdjacentHTML('afterbegin', layers(d)); }
+  else bg?.remove();
+  const nm = h.querySelector('.folder-name'); if (!nm) return;
+  const label = d.scale === 'monde' ? f.name.replace(/^plan[eè]te\s+/i, '') : f.name;
+  if (!nm.children.length && nm.textContent !== label) nm.textContent = label;
+  let icon = h.querySelector(':scope > .sbs-ic');
+  if (!icon) { icon = document.createElement('span'); nm.before(icon); }
+  const cls = `sbs-ic sbs-x ${iconCls(d.icon)}`;
+  if (icon.className !== cls) icon.className = cls;
+}
+function updateMarks(li, r) {
+  if (!r.fav && !r.memo && !li.dataset.sbsMarked) return;
+  const old = li.querySelector('.sbs-marks');
+  if (!r.fav && !r.memo) { old?.remove(); delete li.dataset.sbsMarked; return; }
+  const marks = old || mk('<span class="sbs-marks sbs-x"></span>');
+  setMarkup(marks, (r.fav ? '<span class="fa-solid fa-star sbs-fav"></span>' : '')
+    + (r.memo ? '<span class="fa-solid fa-note-sticky sbs-hasmemo"></span>' : ''));
+  if (!old) { li.querySelector('.entry-name')?.append(marks); li.dataset.sbsMarked = '1'; }
+}
+function decorateScene(li, s) {
+  if (!s) return;
+  const d = s.folder && fDecor(s.folder);
+  if (!li.classList.contains('sbs-sc')) li.classList.add('sbs-sc');
+  li.classList.toggle('sbs-in', d?.scale === 'interieur');
+  li.style.setProperty('--sbs-accent', d?.accent ?? '#8d99ae');
+  updateMarks(li, scRec(s.id));
+}
 function decorateTree(root) {
   const list = root.querySelector(':scope > .directory-list'); if (!list) return;
-  list.querySelectorAll('.sbs-x').forEach(e => e.remove());
-  for (const li of list.querySelectorAll('li.folder')) {
-    const f = game.folders.get(li.dataset.folderId); const h = li.querySelector(':scope > header'); if (!f || !h) continue;
-    const d = fDecor(f);
-    for (const k of Object.keys(SCALES)) h.classList.remove(`sbs-${k}`);
-    h.classList.add('sbs-card', `sbs-${d.scale}`); li.dataset.sbsScale = d.scale; setVars(h, d);
-    h.insertAdjacentHTML('afterbegin', layers(d));
-    const nm = h.querySelector('.folder-name');
-    if (nm && d.scale === 'monde') nm.textContent = f.name.replace(/^plan[eè]te\s+/i, '');
-    if (nm) { nm.before(mk(`<span class="sbs-ic sbs-x ${iconCls(d.icon)}"></span>`)); nm.after(mk(`<span class="sbs-n sbs-x">${countDeep(f)}</span>`)); }
-  }
-  for (const li of list.querySelectorAll('li.scene')) {
-    const s = game.scenes.get(li.dataset.entryId); if (!s) continue;
-    const r = scRec(s.id); const f = s.folder;
-    li.classList.add('sbs-sc'); li.classList.toggle('sbs-in', !!f && fDecor(f).scale === 'interieur');
-    li.append(mk('<span class="sbs-gl sbs-x"></span>'));
-    li.style.setProperty('--sbs-accent', f ? fDecor(f).accent : '#8d99ae');
-    const a = li.querySelector('.entry-name');
-    if (a && (r.fav || r.memo)) a.append(mk(`<span class="sbs-marks sbs-x">${r.fav ? '<span class="fa-solid fa-star sbs-fav"></span>' : ''}${r.memo ? '<span class="fa-solid fa-note-sticky sbs-hasmemo"></span>' : ''}</span>`));
-  }
+  for (const li of list.querySelectorAll('li.folder')) decorateFolder(li, game.folders.get(li.dataset.folderId));
+  for (const li of list.querySelectorAll('li.scene')) decorateScene(li, game.scenes.get(li.dataset.entryId));
   orderTree(list);
   stickTops(list);
 }
@@ -150,7 +219,7 @@ function stickTops(list) {
   const walk = (ol, top) => {
     for (const li of ol.children) {
       if (!li.classList.contains('folder')) continue;
-      const h = li.querySelector(':scope > header'); if (h) h.style.top = `${top}px`;
+      const h = li.querySelector(':scope > header'); if (h && h.style.top !== `${top}px`) h.style.top = `${top}px`;
       const sub = li.querySelector(':scope > ol.subdirectory'); if (sub) walk(sub, top + (STICK[li.dataset.sbsScale] ?? 36));
     }
   };
@@ -158,33 +227,47 @@ function stickTops(list) {
 }
 
 const SORTS = { core: 'Ordre Foundry', alpha: 'A → Z', active: 'Récemment activées', viewed: 'Récemment consultées' };
-function sortKey(s) {
-  const m = G('scSort');
-  if (m === 'active') return -(st().stats[s.id]?.active ?? 0);
-  if (m === 'viewed') return -(lsGet(LS.viewed, {})[s.id] ?? 0);
-  return 0;
+const byName = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
+function sceneOrder(key = G('scSort')) {
+  const { scenes, stats } = st();
+  const times = key === 'viewed' ? lsGet(LS.viewed, {}) : key === 'active' ? lsGet(activeKey(), {}) : null;
+  const time = id => times[id] ?? (key === 'active' ? stats[id]?.active ?? 0 : 0);
+  return (a, b) => {
+    const favorites = Number(!!scenes[b.id]?.fav) - Number(!!scenes[a.id]?.fav);
+    if (favorites) return favorites;
+    if (times) return time(b.id) - time(a.id);
+    return (key !== 'alpha' && (a.sort - b.sort)) || byName.compare(a.name, b.name);
+  };
 }
-function cmpScenes(a, b) {
-  const fa = scRec(a.id).fav ? 1 : 0, fb = scRec(b.id).fav ? 1 : 0;
-  if (fa !== fb) return fb - fa;
-  const m = G('scSort');
-  if (m === 'alpha') return a.name.localeCompare(b.name, 'fr', { numeric: true, sensitivity: 'base' });
-  if (m === 'active' || m === 'viewed') return sortKey(a) - sortKey(b);
-  return (a.sort - b.sort) || a.name.localeCompare(b.name, 'fr', { numeric: true });
+function setOrder(li, n) {
+  if (li.style.order !== String(n)) li.style.order = String(n);
 }
 function orderTree(list) {
+  if (!list) return;
+  const key = G('scSort') || 'core';
+  const compare = key === 'core' ? null : sceneOrder(key);
+  // Même ordre CSS pour les éléments d'un groupe = ordre du DOM Foundry,
+  // y compris en tri manuel et pendant le glisser-déposer.
   for (const ol of [list, ...list.querySelectorAll('ol.subdirectory')]) {
-    const items = [...ol.children]; let fi = 0; const sc = [];
-    items.forEach((li, idx) => {
-      if (li.classList.contains('folder')) li.style.order = String(fi++);
-      else if (li.classList.contains('scene')) { const s = game.scenes.get(li.dataset.entryId); if (s) sc.push({ li, s, idx }); }
-    });
-    /* 1.35.5 : en tri « Foundry », l'arbre garde l'ordre de Foundry (A → Z ou manuel selon le dossier), favoris devant.
-       Avant, il rangeait toujours par rang puis par nom : un dossier « A → Z » sortait dans l'ordre manuel, et dans un dossier manuel
-       les entrées de même rang n'étaient pas à la place où Foundry les croyait → un glisser-déposer tombait ailleurs. */
-    const core = (G('scSort') || 'core') === 'core'; const favOf = s => scRec(s.id).fav ? 1 : 0;
-    sc.sort((x, y) => (core ? (favOf(y.s) - favOf(x.s)) : cmpScenes(x.s, y.s)) || x.idx - y.idx).forEach((e, i) => { e.li.style.order = String(1000 + i); });
+    const items = [];
+    for (const li of ol.children) {
+      if (!li.classList.contains('scene')) continue;
+      const id = li.dataset.entryId;
+      if (!compare) setOrder(li, scRec(id).fav ? 1 : 2);
+      else {
+        const s = game.scenes.get(id);
+        if (s) items.push({ li, s });
+      }
+    }
+    if (compare) items.sort((a, b) => compare(a.s, b.s)).forEach(({ li }, i) => setOrder(li, i + 1));
   }
+}
+function refreshOrder(root) {
+  orderTree(root.querySelector(':scope > .directory-list'));
+  const select = root.querySelector('.sbs-sort select');
+  if (select) select.value = G('scSort');
+  renderPins(root);
+  renderPanel(root);
 }
 
 /* ---------- barre ---------- */
@@ -203,9 +286,11 @@ function ensureBar(root) {
       <div class="sbs-pins"></div>
       <div class="sbs-pass"></div></div>`);
     const input = bar.querySelector('input'); let deb;
-    input.addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(() => { S.text = input.value.trim(); renderPanel(root); }, 140); });
-    input.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Escape') { input.value = ''; S.text = ''; renderPanel(root); } });
-    bar.querySelector('.sbs-clear').addEventListener('click', ev => { ev.preventDefault(); input.value = ''; S.text = ''; S.worlds.clear(); S.scales.clear(); S.nav = false; S.fav = false; renderAll(); });
+    input.addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(() => {
+      if (bar.isConnected) { S.text = input.value.trim(); eachRoot(renderPanel); }
+    }, 140); });
+    input.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Escape') { input.value = ''; S.text = ''; clearTimeout(deb); renderAll(); } });
+    bar.querySelector('.sbs-clear').addEventListener('click', ev => { ev.preventDefault(); clearTimeout(deb); input.value = ''; S.text = ''; S.worlds.clear(); S.scales.clear(); S.nav = false; S.fav = false; renderAll(); });
     bar.querySelector('select').addEventListener('change', ev => game.settings.set(ID, 'scSort', ev.target.value));
     bar.addEventListener('click', ev => {
       const t = ev.target.closest('[data-t]')?.dataset.t;
@@ -214,11 +299,11 @@ function ensureBar(root) {
       if (chip) { ev.preventDefault(); const [k, v] = chip.dataset.f.split(':'); toggleFilter(k, v); return renderAll(); }
       if (cr) { ev.preventDefault(); return goCrumb(root, cr.dataset.crumb || null); }
       if (ptab) { ev.preventDefault(); S.pinTab = ptab.dataset.ptab; return renderPins(root); }
-      if (pin) { ev.preventDefault(); if (!holdUsed()) game.scenes.get(pin.dataset.pin)?.view(); return; }
+      if (pin) { ev.preventDefault(); game.scenes.get(pin.dataset.pin)?.view(); return; }
       if (pass) { ev.preventDefault(); const s = game.scenes.get(pass.dataset.pass); if (!s) return; return pass.dataset.go ? s.activate() : s.view(); }
       if (!t) return; ev.preventDefault();
       if (t === 'arbre' || t === 'atlas') { lsSet(LS.mode, t); return renderAll(); }
-      if (t === 'filters') { S.filters = !S.filters; return renderAll(); }
+      if (t === 'filters') { S.filters = !S.filters; return eachRoot(ensureBar); }
       if (t === 'config') return openConfig();
       if (t === 'locate') return locateActive(root);
     });
@@ -234,7 +319,13 @@ function ensureBar(root) {
   bar.querySelector('.sbs-cnt').textContent = nf ? String(nf) : '';
   renderFilters(root); renderCrumbs(root); renderPins(root); renderPass(root);
 }
-function renderAll() { for (const a of dirApps()) { ensureBar(a.element); a.element.classList.toggle('sbs-atlas-on', G('scTools') && mode() === 'atlas'); renderPanel(a.element); } }
+function renderAll() {
+  eachRoot(root => {
+    root.classList.toggle('sbs-atlas-on', G('scTools') && mode() === 'atlas');
+    ensureBar(root);
+    renderPanel(root);
+  });
+}
 function toggleFilter(k, v) {
   if (k === 'w') S.worlds.has(v) ? S.worlds.delete(v) : S.worlds.add(v);
   if (k === 's') S.scales.has(v) ? S.scales.delete(v) : S.scales.add(v);
@@ -243,11 +334,11 @@ function toggleFilter(k, v) {
 }
 function renderFilters(root) {
   const box = root.querySelector('.sbs-filters'); if (!box) return;
-  if (!S.filters) { box.innerHTML = ''; return; }
+  if (!S.filters) { setMarkup(box, ''); return; }
   const chip = (f, label, c, on) => `<a class="sbs-chip ${on ? 'on' : ''}" data-f="${f}" style="--c:${esc(c)}">${esc(label)}</a>`;
-  box.innerHTML = `<div class="sbs-fg"><h5>Monde</h5><div class="sbs-chips">${sFolders().filter(f => !f.folder).sort((a, b) => a.name.localeCompare(b.name, 'fr')).map(f => chip(`w:${f.id}`, f.name.replace(/^plan[eè]te\s+/i, ''), colorOf(f) || '#8d99ae', S.worlds.has(f.id))).join('')}</div></div>
+  setMarkup(box, `<div class="sbs-fg"><h5>Monde</h5><div class="sbs-chips">${sFolders().filter(f => !f.folder).sort((a, b) => a.name.localeCompare(b.name, 'fr')).map(f => chip(`w:${f.id}`, f.name.replace(/^plan[eè]te\s+/i, ''), colorOf(f) || '#8d99ae', S.worlds.has(f.id))).join('')}</div></div>
     <div class="sbs-fg"><h5>Échelle du dossier</h5><div class="sbs-chips">${Object.entries(SCALES).filter(([k]) => k !== 'monde').map(([k, v]) => chip(`s:${k}`, v.label, '#8ecae6', S.scales.has(k))).join('')}</div></div>
-    <div class="sbs-fg"><div class="sbs-chips">${chip('nav:1', 'Dans la navigation', '#ffd166', S.nav)}${chip('fav:1', 'Favorites', '#ffd166', S.fav)}</div></div>`;
+    <div class="sbs-fg"><div class="sbs-chips">${chip('nav:1', 'Dans la navigation', '#ffd166', S.nav)}${chip('fav:1', 'Favorites', '#ffd166', S.fav)}</div></div>`);
 }
 
 /* ---------- fil d'Ariane ---------- */
@@ -255,10 +346,10 @@ function crumbTarget() { return mode() === 'atlas' ? node() : (S.focus ? game.fo
 function renderCrumbs(root) {
   const nav = root.querySelector('.sbs-crumbs'); if (!nav) return;
   const f = crumbTarget(); const parts = f ? chain({ folder: f }) : [];
-  nav.innerHTML = `<a data-crumb="" class="sbs-cr ${parts.length ? '' : 'on'}"><span class="fa-solid fa-globe"></span>Tout</a>`
-    + parts.map((x, i) => { const d = fDecor(x); return `<span class="sbs-sep fa-solid fa-angle-right"></span><a data-crumb="${x.id}" class="sbs-cr ${i === parts.length - 1 ? 'on' : ''}" style="--c:${esc(d.accent)}"><span class="${iconCls(d.icon)}"></span>${esc(x.name.replace(/^plan[eè]te\s+/i, ''))}</a>`; }).join('')
-    + `<a class="sbs-locate" data-t="locate" data-tooltip="Aller à la scène affichée"><span class="fa-solid fa-location-crosshairs"></span></a>`;
-  nav.scrollLeft = nav.scrollWidth;
+  const changed = setMarkup(nav, `<a data-crumb="" class="sbs-cr ${parts.length ? '' : 'on'}"><span class="fa-solid fa-globe"></span>Tout</a>`
+    + parts.map((x, i) => { const d = fDecor(x); return `<span class="sbs-sep fa-solid fa-angle-right"></span><a data-crumb="${x.id}" class="sbs-cr ${i === parts.length - 1 ? 'on' : ''}" style="--c:${esc(d.accent)}"><span class="${esc(iconCls(d.icon))}"></span>${esc(x.name.replace(/^plan[eè]te\s+/i, ''))}</a>`; }).join('')
+    + `<a class="sbs-locate" data-t="locate" data-tooltip="Aller à la scène affichée"><span class="fa-solid fa-location-crosshairs"></span></a>`);
+  if (changed) nav.scrollLeft = nav.scrollWidth;
 }
 function goCrumb(root, id) {
   const f = id ? game.folders.get(id) : null;
@@ -290,73 +381,71 @@ function flash(el) { if (!el) return; el.classList.remove('sbs-flash'); void el.
 /* ---------- favoris & récentes ---------- */
 function renderPins(root) {
   const box = root.querySelector('.sbs-pins'); if (!box) return;
-  if (!G('scPins')) { box.innerHTML = ''; return; }
-  const favs = game.scenes.filter(s => scRec(s.id).fav).sort(cmpScenes);
-  const viewed = lsGet(LS.viewed, {});
-  const rec = Object.entries(viewed).sort((a, b) => b[1] - a[1]).map(([id]) => game.scenes.get(id)).filter(Boolean).slice(0, 12);
-  const list = S.pinTab === 'fav' ? favs : rec;
-  box.innerHTML = `<div class="sbs-ptabs"><a data-ptab="fav" class="${S.pinTab === 'fav' ? 'on' : ''}"><span class="fa-solid fa-star"></span>Favorites<b>${favs.length}</b></a><a data-ptab="rec" class="${S.pinTab === 'rec' ? 'on' : ''}"><span class="fa-solid fa-clock-rotate-left"></span>Récentes</a></div>
-    <div class="sbs-strip">${list.length ? list.map(s => `<a class="sbs-pin directory-item" data-pin="${s.id}" data-entry-id="${s.id}" data-tooltip="${esc(s.name)}" ${lzAttr('--t', thumbOf(s))}><span class="sbs-gl"></span><span class="sbs-pn">${esc(s.name)}</span></a>`).join('') : `<p class="sbs-empty">${S.pinTab === 'fav' ? 'Clic droit sur une scène → Favorite.' : 'Les scènes que tu affiches apparaîtront ici.'}</p>`}</div>`;
+  if (!G('scPins')) { setMarkup(box, ''); return; }
+  const favs = Object.entries(st().scenes).filter(([, r]) => r?.fav).map(([id]) => game.scenes.get(id)).filter(Boolean);
+  const list = S.pinTab === 'fav' ? favs.sort(sceneOrder()) : Object.entries(lsGet(LS.viewed, {}))
+    .sort((a, b) => b[1] - a[1]).map(([id]) => game.scenes.get(id)).filter(Boolean).slice(0, 12);
+  setMarkup(box, `<div class="sbs-ptabs"><a data-ptab="fav" class="${S.pinTab === 'fav' ? 'on' : ''}"><span class="fa-solid fa-star"></span>Favorites<b>${favs.length}</b></a><a data-ptab="rec" class="${S.pinTab === 'rec' ? 'on' : ''}"><span class="fa-solid fa-clock-rotate-left"></span>Récentes</a></div>
+    <div class="sbs-strip">${list.length ? list.map(s => `<a class="sbs-pin directory-item" data-pin="${s.id}" data-entry-id="${s.id}" data-tooltip="${esc(s.name)}" ${lzAttr('--t', thumbOf(s))}><span class="sbs-pn">${esc(s.name)}</span></a>`).join('') : `<p class="sbs-empty">${S.pinTab === 'fav' ? 'Clic droit sur une scène → Favorite.' : 'Les scènes que tu affiches apparaîtront ici.'}</p>`}</div>`);
 }
 
 /* ---------- passages ---------- */
 function renderPass(root) {
   const box = root.querySelector('.sbs-pass'); if (!box) return;
-  const s = canvas?.scene; const links = (s ? scRec(s.id).links ?? [] : []).map(id => game.scenes.get(id)).filter(Boolean);
-  if (!s || !links.length || !G('scPass')) { box.innerHTML = ''; return; }
-  box.innerHTML = `<h5><span class="fa-solid fa-person-walking-arrow-right"></span>Passages depuis <b>${esc(s.name)}</b></h5><div class="sbs-plinks">${links.map(x => `<span class="sbs-plink"><a data-pass="${x.id}" data-tooltip="Afficher (toi seul)">${esc(x.name)}</a><a data-pass="${x.id}" data-go="1" class="sbs-go" data-tooltip="Activer : y envoyer les joueurs"><span class="fa-solid fa-users"></span></a></span>`).join('')}</div>`;
+  const s = canvas?.scene;
+  if (!s || !G('scPass')) { setMarkup(box, ''); return; }
+  const links = (scRec(s.id).links ?? []).map(id => game.scenes.get(id)).filter(Boolean);
+  if (!links.length) { setMarkup(box, ''); return; }
+  setMarkup(box, `<h5><span class="fa-solid fa-person-walking-arrow-right"></span>Passages depuis <b>${esc(s.name)}</b></h5><div class="sbs-plinks">${links.map(x => `<span class="sbs-plink"><a data-pass="${x.id}" data-tooltip="Afficher (toi seul)">${esc(x.name)}</a><a data-pass="${x.id}" data-go="1" class="sbs-go" data-tooltip="Activer : y envoyer les joueurs"><span class="fa-solid fa-users"></span></a></span>`).join('')}</div>`);
 }
 
 /* ---------- panneau : recherche / atlas ---------- */
-function matches(s, q) {
+function matches(s, words) {
   if (S.worlds.size && !S.worlds.has(worldOf(s)?.id)) return false;
   if (S.scales.size && !(s.folder && S.scales.has(fDecor(s.folder).scale))) return false;
   if (S.nav && !s.navigation) return false;
   if (S.fav && !scRec(s.id).fav) return false;
-  if (q) { const hay = norm(`${s.name} ${pathOf(s)} ${scRec(s.id).memo ?? ''}`); if (!q.split(/\s+/).every(w => hay.includes(w))) return false; }
+  if (words) { const hay = norm(`${s.name} ${pathOf(s)} ${scRec(s.id).memo ?? ''}`); if (!words.every(w => hay.includes(w))) return false; }
   return true;
 }
 function renderPanel(root) {
   let p = root.querySelector(':scope > .sbs-panel');
   const searching = !!(S.text || S.worlds.size || S.scales.size || S.nav || S.fav);
-  const show = searching || (G('scTools') && mode() === 'atlas');   /* sans barre d'outils : toujours l'arbre */
+  const show = G('scTools') && (searching || mode() === 'atlas');
   root.classList.toggle('sbs-panel-on', show);
-  if (!show) { if (p) p.innerHTML = ''; return; }
+  if (!show) { p?.remove(); return; }
   if (!p) { p = mk('<div class="sbs-panel"></div>'); wirePanel(p, root); }
   const list = root.querySelector(':scope > .directory-list');
   if (list && p.nextElementSibling !== list) list.before(p); else if (!list && !p.isConnected) root.append(p);
-  _dc = new Map();
   if (searching) return renderSearch(p);
   renderAtlas(p);
 }
 function renderSearch(p) {
-  const q = norm(S.text);
-  const scenes = game.scenes.filter(s => matches(s, q)).sort(cmpScenes);
+  const q = norm(S.text), words = q ? q.split(/\s+/) : null;
+  const scenes = game.scenes.filter(s => matches(s, words)).sort(sceneOrder());
   const folders = q ? sFolders().filter(f => norm(f.name).includes(q)).slice(0, 8) : [];
-  p.innerHTML = `<div class="sbs-phead"><span class="fa-solid fa-magnifying-glass"></span>${scenes.length} scène${scenes.length > 1 ? 's' : ''}${folders.length ? ` · ${folders.length} dossier${folders.length > 1 ? 's' : ''}` : ''}</div>`
-    + (folders.length ? `<div class="sbs-fhits">${folders.map(f => { const d = fDecor(f); return `<a class="sbs-fhit" data-go="${f.id}" style="--c:${esc(d.accent)}"><span class="${iconCls(d.icon)}"></span><b>${esc(f.name)}</b><small>${esc(pathOf(f) || SCALES[d.scale].label)}</small></a>`; }).join('')}</div>` : '')
-    + (scenes.length ? `<ol class="sbs-rows">${scenes.slice(0, 300).map(s => rowHTML(s)).join('')}</ol>` : '<p class="sbs-empty">Aucune scène ne correspond.</p>');
+  setMarkup(p, `<div class="sbs-phead"><span class="fa-solid fa-magnifying-glass"></span>${scenes.length} scène${scenes.length > 1 ? 's' : ''}${folders.length ? ` · ${folders.length} dossier${folders.length > 1 ? 's' : ''}` : ''}</div>`
+    + (folders.length ? `<div class="sbs-fhits">${folders.map(f => { const d = fDecor(f); return `<a class="sbs-fhit" data-go="${f.id}" style="--c:${esc(d.accent)}"><span class="${esc(iconCls(d.icon))}"></span><b>${esc(f.name)}</b><small>${esc(pathOf(f) || SCALES[d.scale].label)}</small></a>`; }).join('')}</div>` : '')
+    + (scenes.length ? `<ol class="sbs-rows">${scenes.slice(0, 300).map(s => rowHTML(s)).join('')}</ol>` : '<p class="sbs-empty">Aucune scène ne correspond.</p>'));
 }
 function rowHTML(s) {
   const r = scRec(s.id); const d = s.folder ? fDecor(s.folder) : null;
   return `<li class="sbs-row directory-item ${d?.scale === 'interieur' ? 'sbs-in' : ''}" data-entry-id="${s.id}" style="--sbs-accent:${esc(d?.accent ?? '#8d99ae')}">
     <span class="sbs-th" ${lzAttr('--t', thumbOf(s))}></span>
-    <span class="sbs-rt"><b>${esc(s.name)}${r.fav ? ' <span class="fa-solid fa-star sbs-fav"></span>' : ''}${r.memo ? ' <span class="fa-solid fa-note-sticky sbs-hasmemo"></span>' : ''}</b><small>${d ? `<span class="${iconCls(d.icon)}"></span>` : ''}${esc(pathOf(s) || 'Sans dossier')}</small></span></li>`;
+    <span class="sbs-rt"><b>${esc(s.name)}${r.fav ? ' <span class="fa-solid fa-star sbs-fav"></span>' : ''}${r.memo ? ' <span class="fa-solid fa-note-sticky sbs-hasmemo"></span>' : ''}</b><small>${d ? `<span class="${esc(iconCls(d.icon))}"></span>` : ''}${esc(pathOf(s) || 'Sans dossier')}</small></span></li>`;
 }
 function renderAtlas(p) {
-  const f = node(); const subs = childFolders(f); const scenes = scenesIn(f).sort(cmpScenes);
-  const card = x => { const d = fDecor(x); const n = countDeep(x); return `<div class="sbs-afold folder directory-item" data-folder-id="${x.id}" data-uuid="${x.uuid}"><a class="folder-header sbs-acard sbs-card sbs-${d.scale}" data-go="${x.id}" style="${varsAttr(d)}"${hasImg(d) ? lzAttr('--sbs-img', String(d.img)) : ''}>${layers(d).replace(/ sbs-x/g, '')}<span class="sbs-ic ${iconCls(d.icon)}"></span><span class="sbs-an"><b>${esc(x.name.replace(/^plan[eè]te\s+/i, ''))}</b><small>${SCALES[d.scale].label} · ${n} scène${n > 1 ? 's' : ''}</small></span></a></div>`; };
-  const scard = s => { const r = scRec(s.id); return `<a class="sbs-scard directory-item ${f && fDecor(f).scale === 'interieur' ? 'sbs-in' : ''}" data-entry-id="${s.id}" ${lzAttr('--t', thumbOf(s))}><span class="sbs-gl"></span><span class="sbs-sn">${r.fav ? '<span class="fa-solid fa-star sbs-fav"></span>' : ''}${esc(s.name)}${r.memo ? ' <span class="fa-solid fa-note-sticky sbs-hasmemo"></span>' : ''}</span>${s.active ? '<span class="sbs-live fa-solid fa-bullseye"></span>' : ''}</a>`; };
-  p.innerHTML = (f ? `<a class="sbs-up" data-go="${f.folder?.id ?? ''}"><span class="fa-solid fa-arrow-turn-up fa-flip-horizontal"></span>${esc(f.folder?.name ?? 'Tout')}</a>` : '')
+  const f = node(); const subs = childFolders(f); const scenes = scenesIn(f).sort(sceneOrder());
+  const card = x => { const d = fDecor(x); return `<div class="sbs-afold folder directory-item" data-folder-id="${x.id}" data-uuid="${x.uuid}"><a class="folder-header sbs-acard sbs-card sbs-${d.scale}" data-go="${x.id}" style="${esc(varsAttr(d))}"${hasImg(d) ? lzAttr('--sbs-img', String(d.img)) : ''}>${layers(d).replace(/ sbs-x/g, '')}<span class="sbs-ic ${esc(iconCls(d.icon))}"></span><span class="sbs-an"><b>${esc(x.name.replace(/^plan[eè]te\s+/i, ''))}</b><small>${SCALES[d.scale].label}</small></span></a></div>`; };
+  const scard = s => { const r = scRec(s.id); return `<a class="sbs-scard directory-item ${f && fDecor(f).scale === 'interieur' ? 'sbs-in' : ''}" data-entry-id="${s.id}" ${lzAttr('--t', thumbOf(s))}><span class="sbs-sn">${r.fav ? '<span class="fa-solid fa-star sbs-fav"></span>' : ''}${esc(s.name)}${r.memo ? ' <span class="fa-solid fa-note-sticky sbs-hasmemo"></span>' : ''}</span>${s.active ? '<span class="sbs-live fa-solid fa-bullseye"></span>' : ''}</a>`; };
+  setMarkup(p, (f ? `<a class="sbs-up" data-go="${f.folder?.id ?? ''}"><span class="fa-solid fa-arrow-turn-up fa-flip-horizontal"></span>${esc(f.folder?.name ?? 'Tout')}</a>` : '')
     + (subs.length ? `<div class="sbs-agrid">${subs.map(card).join('')}</div>` : '')
     + (scenes.length ? `<div class="sbs-sgrid">${scenes.map(scard).join('')}</div>` : '')
-    + (!subs.length && !scenes.length ? '<p class="sbs-empty">Dossier vide.</p>' : '');
+    + (!subs.length && !scenes.length ? '<p class="sbs-empty">Dossier vide.</p>' : ''));
 }
-const varsAttr = d => [`--sbs-c1:${d.c1}`, `--sbs-c2:${d.c2 || `color-mix(in srgb, ${d.c1} 16%, #080a12)`}`, `--sbs-ang:${d.angle}deg`, `--sbs-accent:${d.accent}`,
-  `--sbs-op:${(Number(d.op) || 0) / 100}`, `--sbs-pos:${d.x}% ${d.y}%`].filter(Boolean).join(';');
+const varsAttr = d => `--sbs-accent:${d.accent};--sbs-op:${(Number(d.op) || 0) / 100};--sbs-pos:${d.x}% ${d.y}%`;
 function wirePanel(p, root) {
   p.addEventListener('click', ev => {
-    if (holdUsed()) { ev.preventDefault(); return; }
     const go = ev.target.closest('[data-go]');
     if (go) {
       ev.preventDefault(); const id = go.dataset.go || null;
@@ -372,9 +461,8 @@ function wirePanel(p, root) {
  * natif de Foundry (sélecteur .directory-item[data-entry-id]) s'ouvre dessus avec toutes ses options,
  * celles des autres modules et les nôtres (Mémo MJ, Favorite, Passages). */
 
-/* ---------- mémo MJ (appui long ou survol) ---------- */
-let holdT = null, holdFired = 0, tip = null, hoverEl = null;
-const holdUsed = () => Date.now() - holdFired < 400;
+/* ---------- mémo MJ au survol, sans intercepter les clics ---------- */
+let hoverT, tip, hoverEl;
 function memoTip(s, x, y) {
   const memo = scRec(s.id).memo; if (!memo) return;
   tip ??= document.body.appendChild(mk('<div id="sbs-memo"></div>'));
@@ -384,32 +472,34 @@ function memoTip(s, x, y) {
   tip.style.left = `${Math.max(8, Math.min(x - w - 14, window.innerWidth - w - 8))}px`;
   tip.style.top = `${Math.max(8, Math.min(y - h / 2, window.innerHeight - h - 8))}px`;
 }
-const hideTip = () => { if (tip) tip.style.display = 'none'; clearTimeout(holdT); holdT = null; };
+function hideTip() {
+  clearTimeout(hoverT); hoverEl = null;
+  if (tip) tip.style.display = 'none';
+}
 function wireMemo(root) {
-  if (root.dataset.sbsMemo) return; root.dataset.sbsMemo = '1';
-  // fil d'Ariane en mode Arbre : suit le dernier dossier ouvert ou fermé
-  root.addEventListener('click', ev => { const h = ev.target.closest('.directory-list li.folder > header'); if (h) { S.focus = h.parentElement.dataset.folderId; setTimeout(() => renderCrumbs(root), 0); } });
-  const target = ev => ev.target.closest('li.scene[data-entry-id], .sbs-scard, .sbs-row, .sbs-pin');
-  const sceneOf = el => game.scenes.get(el?.dataset.entryId ?? el?.dataset.pin);
-  let sx = 0, sy = 0;
-  root.addEventListener('pointerdown', ev => {
-    if (G('scMemoMode') !== 'hold' || ev.button !== 0) return;
-    const el = target(ev); const s = sceneOf(el); if (!s || !scRec(s.id).memo) return;
-    sx = ev.clientX; sy = ev.clientY; clearTimeout(holdT);
-    holdT = setTimeout(() => { holdFired = Date.now() + 100000; memoTip(s, ev.clientX, ev.clientY); }, Number(G('scMemoDelay')) * 1000);
+  if (root.dataset.sbsMemo) return;
+  root.dataset.sbsMemo = '1';
+  root.addEventListener('click', ev => {
+    const h = ev.target.closest('.directory-list li.folder > header');
+    if (!h || !root.querySelector(':scope > .sbs-bar')) return;
+    S.focus = h.parentElement.dataset.folderId;
+    renderCrumbs(root);
   });
-  root.addEventListener('pointermove', ev => { if (holdT && !tip?.style.display?.includes('block') && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 6) { clearTimeout(holdT); holdT = null; } });
-  const release = () => { if (holdFired > Date.now()) holdFired = Date.now(); hideTip(); };
-  window.addEventListener('pointerup', release); root.addEventListener('dragstart', release);
-  root.addEventListener('click', ev => { if (holdUsed() && target(ev)) { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); } }, true);
   root.addEventListener('mouseover', ev => {
-    if (G('scMemoMode') !== 'hover') return;
-    const el = target(ev); if (!el || el === hoverEl) return; hoverEl = el;
-    const s = sceneOf(el); if (!s || !scRec(s.id).memo) return;
-    clearTimeout(holdT); const x = ev.clientX, y = ev.clientY;
-    holdT = setTimeout(() => memoTip(s, x, y), Number(G('scMemoDelay')) * 1000);
-    el.addEventListener('mouseleave', () => { hoverEl = null; hideTip(); }, { once: true });
+    // L'ancienne préférence « hold » est lue comme « hover », sans migration.
+    const el = ev.target.closest('li.scene[data-entry-id], .sbs-scard, .sbs-row, .sbs-pin');
+    if (!el || el === hoverEl || ev.buttons || !root.classList.contains('sbs') || G('scMemoMode') === 'off') return;
+    const s = game.scenes.get(el.dataset.entryId);
+    if (!s || !scRec(s.id).memo) return;
+    hideTip();
+    hoverEl = el;
+    const x = ev.clientX, y = ev.clientY;
+    hoverT = setTimeout(() => { if (el.isConnected) memoTip(s, x, y); }, Number(G('scMemoDelay')) * 1000);
   });
+  root.addEventListener('mouseout', ev => {
+    if (hoverEl && hoverEl.contains(ev.target) && !hoverEl.contains(ev.relatedTarget)) hideTip();
+  });
+  for (const event of ['dragstart', 'contextmenu', 'click']) root.addEventListener(event, hideTip);
 }
 
 
@@ -562,7 +652,7 @@ async function openFill(s) {
     const c = read();
     el.querySelectorAll('[data-for]').forEach(x => { x.style.display = x.dataset.for.split(' ').includes(c.mode) ? '' : 'none'; });
     el.querySelector('[data-out="blur"]').textContent = `${c.blur}`; el.querySelector('[data-out="light"]').textContent = `${c.light} %`;
-    if (live()) { clearTimeout(deb); deb = setTimeout(() => drawFill(c.mode === 'auto' ? undefined : c), 180); }
+    if (live()) { clearTimeout(deb); deb = setTimeout(() => live() && drawFill(c.mode === 'auto' ? undefined : c), 180); }
   };
   const content = `<div class="sbm-panel sbs-filldlg">
     <p class="sbm-note">${portrait ? 'Carte en portrait' : 'Carte en paysage'} (${s.width} × ${s.height}). ${live() ? 'Aperçu en direct sur la carte affichée.' : "Affiche cette scène pour voir l'aperçu en direct."}</p>
@@ -585,28 +675,29 @@ async function openFill(s) {
       sync();
     }
   });
+  clearTimeout(deb);
   if (!res?.cfg) { if (live()) drawFill(); return; }
+  const before = JSON.stringify(scRec(s.id).fill ?? null);
   await saveSt(x => {
     const r = { ...(x.scenes[s.id] ?? {}) };
     if (res.cfg.mode === 'auto') delete r.fill; else r.fill = res.cfg;
     x.scenes[s.id] = r;
   });
-  if (live()) drawFill();
+  // onChange redessine déjà le fond s'il a changé.
+  if (live() && before === JSON.stringify(scRec(s.id).fill ?? null)) drawFill();
 }
 
 /* ---------- fenêtres ---------- */
 const dlgEl = (a, sel) => (a instanceof HTMLElement ? a : a?.element)?.querySelector?.(sel);
 async function openDecor(f) {
-  _dc = new Map();
+  _dc.clear();
   const base = fDecor(f, false); const own = st().folders[f.id] ?? {};
-  const cur = { ...base }; applyOwn(cur, own); if (!own.icon) cur.icon = SCALES[cur.scale].icon; if (!cur.accent) cur.accent = cur.c1;
-  const autoCol = !own.c1 && !own.c2 && !own.accent;
+  const cur = fDecor(f);
   const content = `<div class="sbm-panel sbs-decor">
-    <div class="sbs-prevwrap"><div class="sbs-prev sbs-card sbs-${cur.scale}"><span class="sbs-bg"></span><span class="sbs-tint"></span><span class="sbs-fr"></span><span class="sbs-wm"></span><span class="sbs-gl"></span><span class="sbs-ic"></span><span class="sbs-pn"><b>${esc(f.name)}</b><small></small></span></div></div>
-    <fieldset><legend>Échelle et cadre</legend><div class="sbm-grid2">
+    <div class="sbs-prevwrap"><div class="sbs-prev sbs-card sbs-${cur.scale}"><span class="sbs-bg"></span><span class="sbs-ic"></span><span class="sbs-pn"><b>${esc(f.name)}</b><small></small></span></div></div>
+    <fieldset><legend>Dossier</legend>
       <label>Échelle<select name="scale">${Object.entries(SCALES).map(([k, v]) => `<option value="${k}" ${k === cur.scale ? 'selected' : ''}>${v.label}${k === base.scale ? ' (auto)' : ''}</option>`).join('')}</select></label>
-</div></fieldset>
-    <fieldset><legend>Cadre</legend><label class="sbm-cb"><input type="checkbox" name="frameSub" ${cur.frameSub ? 'checked' : ''}> Appliquer aussi aux sous-dossiers</label>${framePicker(cur.frame, { color: cur.accent || cur.c1, name: 'Dossier', auto: base.frame })}</fieldset>
+      <p class="sbm-note">La couleur se règle dans les paramètres du dossier Foundry.</p></fieldset>
     <fieldset><legend>Image</legend>
       <div class="sbm-frow"><input type="text" name="img" value="${esc(hasImg(own) ? own.img : '')}" placeholder="Chemin de l'image"><a class="sbm-btn" data-pick><span class="fa-solid fa-folder-open"></span></a></div>
       <div class="sbm-grid3"><label>Opacité <b data-out="op"></b><input type="range" name="op" min="0" max="100" step="1" value="${cur.op}"></label>
@@ -614,33 +705,25 @@ async function openDecor(f) {
       <label>Cadrage Y <b data-out="y"></b><input type="range" name="y" min="0" max="100" value="${cur.y}"></label></div></fieldset>
     <fieldset><legend>Icône</legend><input type="text" name="icon" value="${esc(own.icon ?? '')}" placeholder="auto selon l'échelle">
       <div class="sbm-icons">${ICON_PICK.map(i => `<a data-ic="${i}" data-tooltip="${i.slice(3)}"><span class="fa-solid ${i}"></span></a>`).join('')}</div></fieldset>
-    <fieldset><legend>Dégradé</legend>
-      <label class="sbm-cb"><input type="checkbox" name="auto" ${autoCol ? 'checked' : ''}> Couleurs automatiques (couleur du dossier Foundry)</label>
-      <div class="sbm-grid3"><label>Début<input type="color" name="c1" value="${hexOf(cur.c1)}"></label><label>Fin<input type="color" name="c2" value="${hexOf(cur.c2 || '#080a12')}"></label><label>Liseré<input type="color" name="accent" value="${hexOf(cur.accent)}"></label></div>
-      <label>Angle <b data-out="angle"></b><input type="range" name="angle" min="0" max="360" value="${cur.angle}"></label></fieldset></div>`;
+    </div>`;
   let el;
   const read = () => {
     const v = n => el.querySelector(`[name="${n}"]`); const o = {};
     if (v('scale').value !== base.scale) o.scale = v('scale').value;
-    if (v('frame').value !== base.frame) o.frame = v('frame').value;
-    if (v('frameSub').checked !== !!base.frameSub) o.frameSub = v('frameSub').checked;
     if (v('img').value.trim()) o.img = v('img').value.trim();
-    for (const k of ['op', 'x', 'y', 'angle']) { const n = Number(v(k).value); if (n !== base[k]) o[k] = n; }
+    for (const k of ['op', 'x', 'y']) { const n = Number(v(k).value); if (n !== base[k]) o[k] = n; }
     if (v('icon').value.trim()) o.icon = v('icon').value.trim();
-    if (!v('auto').checked) { o.c1 = v('c1').value; o.c2 = v('c2').value; o.accent = v('accent').value; }
     return o;
   };
   const preview = () => {
-    const d = { ...base }; applyOwn(d, read()); if (!read().icon) d.icon = SCALES[d.scale].icon; if (!d.accent) d.accent = d.c1;
+    const d = applyOwn({ ...base, icon: '' }, read());
+    if (!d.icon) d.icon = SCALES[d.scale].icon;
     const pv = el.querySelector('.sbs-prev'); setVars(pv, d);
     pv.className = `sbs-prev sbs-card sbs-${d.scale}`;
     pv.querySelector('.sbs-bg').style.display = hasImg(d) ? '' : 'none';
-    pv.querySelector('.sbs-fr').className = `sbs-fr sbfr fr-${FRAMES[d.frame] ? d.frame : 'aucun'}`;
-    pv.querySelector('.sbs-wm').className = `sbs-wm ${iconCls(d.icon)}`;
     pv.querySelector('.sbs-ic').className = `sbs-ic ${iconCls(d.icon)}`;
     pv.querySelector('small').textContent = SCALES[d.scale].label;
-    for (const k of ['op', 'x', 'y', 'angle']) el.querySelector(`[data-out="${k}"]`).textContent = el.querySelector(`[name="${k}"]`).value + (k === 'angle' ? '°' : '%');
-    for (const n of ['c1', 'c2', 'accent']) el.querySelector(`[name="${n}"]`).disabled = el.querySelector('[name="auto"]').checked;
+    for (const k of ['op', 'x', 'y']) el.querySelector(`[data-out="${k}"]`).textContent = d[k] + ' %';
   };
   const res = await foundry.applications.api.DialogV2.wait({
     window: { title: `Habillage · ${f.name}`, icon: 'fa-solid fa-palette' }, classes: ['sbm-dialog'], position: { width: 470 }, content, rejectClose: false,
@@ -648,7 +731,7 @@ async function openDecor(f) {
       { action: 'reset', label: 'Réinitialiser', icon: 'fa-solid fa-rotate-left' }, { action: 'cancel', label: 'Annuler', icon: 'fa-solid fa-xmark' }],
     render: (event, dlg) => {
       el = dlgEl(dlg, '.sbs-decor');
-      el.addEventListener('input', preview); el.addEventListener('change', preview); bindFramePicker(el, () => preview());
+      el.addEventListener('input', preview);
       el.querySelector('[data-pick]').addEventListener('click', ev => {
         ev.preventDefault(); const inp = el.querySelector('[name="img"]'); const FP = foundry.applications.apps.FilePicker.implementation;
         new FP({ type: 'image', current: inp.value, callback: path => { inp.value = path; preview(); } }).render(true);
@@ -658,13 +741,20 @@ async function openDecor(f) {
     }
   });
   if (!res || res === 'cancel') return;
-  await saveSt(s => { const own = res === 'reset' ? null : res.own; if (own && Object.keys(own).length) s.folders[f.id] = own; else delete s.folders[f.id]; });
+  await saveSt(s => {
+    // Réinitialiser uniquement les champs du formulaire et garder les données historiques.
+    const next = { ...s.folders[f.id] };
+    for (const k of decorKeys) delete next[k];
+    if (res !== 'reset') Object.assign(next, res.own);
+    if (Object.keys(next).length) s.folders[f.id] = next;
+    else delete s.folders[f.id];
+  });
 }
 async function openMemo(s) {
   const res = await foundry.applications.api.DialogV2.wait({
     window: { title: `Mémo MJ · ${s.name}`, icon: 'fa-solid fa-note-sticky' }, classes: ['sbm-dialog'], position: { width: 420 }, rejectClose: false,
     content: `<div class="sbm-panel"><textarea name="memo" rows="7" class="sbs-ta" placeholder="Ex. : les gardes changent à minuit, la porte nord est piégée…">${esc(scRec(s.id).memo ?? '')}</textarea>
-      <p class="sbm-note">Visible par toi seul, en ${G('scMemoMode') === 'hold' ? `maintenant le clic ${G('scMemoDelay')} s` : `survolant ${G('scMemoDelay')} s`} sur la scène.</p></div>`,
+      <p class="sbm-note">Mémo partagé entre MJ. ${G('scMemoMode') === 'off' ? 'Lecture par clic droit.' : `Survole la scène pendant ${G('scMemoDelay')} s pour le lire.`}</p></div>`,
     buttons: [{ action: 'save', label: 'Enregistrer', icon: 'fa-solid fa-check', default: true, callback: (ev, btn) => btn.form.elements.memo.value }, { action: 'cancel', label: 'Annuler' }]
   });
   if (typeof res !== 'string' || res === 'cancel') return;
@@ -707,16 +797,17 @@ async function openPassages(s) {
 async function openConfig() {
   const content = `<div class="sbm-panel sbs-cfg">
     <fieldset><legend>Mémo MJ</legend>
-      <label>Affichage<select name="scMemoMode"><option value="hold" ${G('scMemoMode') === 'hold' ? 'selected' : ''}>En maintenant le clic</option><option value="hover" ${G('scMemoMode') === 'hover' ? 'selected' : ''}>Au survol</option></select></label>
+      <label>Lecture<select name="scMemoMode"><option value="hover" ${G('scMemoMode') !== 'off' ? 'selected' : ''}>Au survol et au clic droit</option><option value="off" ${G('scMemoMode') === 'off' ? 'selected' : ''}>Au clic droit uniquement</option></select></label>
       <label>Délai <b data-out="d"></b><input type="range" name="scMemoDelay" min="0.2" max="3" step="0.1" value="${G('scMemoDelay')}"></label></fieldset>
     <fieldset><legend>Barre d'outils & clic droit</legend>
       <label class="sbm-cb"><input type="checkbox" name="scTools" ${G('scTools') ? 'checked' : ''}> Barre d'outils en haut de l'onglet (recherche, Arbre / Atlas, filtres, tri)</label>
-      <label>Clic droit sur une scène<select name="scMenu"><option value="simple" ${G('scMenu') === 'simple' ? 'selected' : ''}>Simple — Activer, Configurer, Précharger, Position de vue, Navigation, Permissions, Supprimer, Dupliquer, Scenery</option><option value="complet" ${G('scMenu') === 'complet' ? 'selected' : ''}>Complet — tout, plus Mémo MJ, Favorite, Fond, Passages</option></select></label></fieldset>
+      <label>Clic droit sur une scène<select name="scMenu"><option value="simple" ${G('scMenu') === 'simple' ? 'selected' : ''}>Simple</option><option value="complet" ${G('scMenu') === 'complet' ? 'selected' : ''}>Complet</option></select></label>
+      <p class="sbm-note">Le menu simple conserve les actions principales, le mémo, le fond, l’ambiance et la transition. Le menu complet ajoute toutes les autres actions.</p></fieldset>
     <fieldset><legend>Affichage</legend>
       <label>Taille des scènes dans l'arbre<select name="scDensity">${[['grande', 'Grande (Foundry)'], ['moyenne', 'Moyenne'], ['liste', 'Liste compacte']].map(([k, v]) => `<option value="${k}" ${G('scDensity') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <label class="sbm-cb"><input type="checkbox" name="scPins" ${G('scPins') ? 'checked' : ''}> Rangée Favorites / Récentes</label>
       <label class="sbm-cb"><input type="checkbox" name="scPass" ${G('scPass') ? 'checked' : ''}> Barre des passages de la scène affichée</label></fieldset>
-    <fieldset><legend>Fond automatique des cartes (tous les joueurs)</legend>
+    <fieldset ${game.user.isGM ? '' : 'disabled'}><legend>Fond automatique des cartes (tous les joueurs)</legend>
       <label>Fond par défaut<select name="scFillAuto"><option value="aucun" ${G('scFillAuto') === 'aucun' ? 'selected' : ''}>Aucun</option>${Object.entries(FILL_MODES).filter(([k]) => k !== 'image' && k !== 'couleur').map(([k, v]) => `<option value="${k}" ${G('scFillAuto') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <label>S'applique à<select name="scFillScope">${[['portrait', 'Cartes en portrait'], ['etroites', 'Portrait + paysages étroits'], ['toutes', 'Toutes les cartes']].map(([k, l]) => `<option value="${k}" ${(G('scFillScope') || 'etroites') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>Paysage « étroit » : couvre moins de <b data-out="nw"></b> de la largeur de l'écran<input type="range" name="scFillNarrow" min="40" max="95" step="5" value="${Number(G('scFillNarrow')) || 70}"></label>
@@ -729,35 +820,81 @@ async function openConfig() {
   });
   if (res !== 'save') return;
   const v = n => el.querySelector(`[name="${n}"]`);
-  await game.settings.set(ID, 'scTools', v('scTools').checked);
-  await game.settings.set(ID, 'scMenu', v('scMenu').value);
-  await game.settings.set(ID, 'scMemoMode', v('scMemoMode').value);
-  await game.settings.set(ID, 'scMemoDelay', Number(v('scMemoDelay').value));
-  await game.settings.set(ID, 'scDensity', v('scDensity').value);
-  await game.settings.set(ID, 'scPins', v('scPins').checked);
-  await game.settings.set(ID, 'scPass', v('scPass').checked);
-  if (G('scFillAuto') !== v('scFillAuto').value) await game.settings.set(ID, 'scFillAuto', v('scFillAuto').value);
-  if ((G('scFillScope') || 'etroites') !== v('scFillScope').value) await game.settings.set(ID, 'scFillScope', v('scFillScope').value);
-  if ((Number(G('scFillNarrow')) || 70) !== Number(v('scFillNarrow').value)) await game.settings.set(ID, 'scFillNarrow', Number(v('scFillNarrow').value));
+  const keys = ['scTools', 'scMenu', 'scMemoMode', 'scMemoDelay', 'scDensity', 'scPins', 'scPass'];
+  if (game.user.isGM) keys.push('scFillAuto', 'scFillScope', 'scFillNarrow');
+  for (const key of keys) {
+    const field = v(key);
+    const value = field.type === 'checkbox' ? field.checked : field.type === 'range' ? Number(field.value) : field.value;
+    if (G(key) !== value) await game.settings.set(ID, key, value);
+  }
 }
 
 /* ---------- branchements ---------- */
+function storeChanged(value) {
+  const previous = _st;
+  _st = normSt(value ?? G('scStore'));
+  const current = canvas?.scene?.id;
+  const before = previous?.scenes[current], after = _st.scenes[current];
+  if (current && (!previous || JSON.stringify(before?.fill) !== JSON.stringify(after?.fill))) drawFill();
+  _dc.clear();
+  if (!game.user.isGM || !G('scEnabled')) return;
+  if (!previous) { eachRoot(enhance); return; }
+
+  const folders = [], marks = [];
+  let favorites = false, memos = false;
+  for (const id of new Set([...Object.keys(previous.folders), ...Object.keys(_st.folders)])) {
+    if (decorKeys.some(k => previous.folders[id]?.[k] !== _st.folders[id]?.[k])) folders.push(id);
+  }
+  for (const id of new Set([...Object.keys(previous.scenes), ...Object.keys(_st.scenes)])) {
+    const a = previous.scenes[id], b = _st.scenes[id];
+    if (!!a?.fav !== !!b?.fav || !!a?.memo !== !!b?.memo) marks.push(id);
+    if (!!a?.fav !== !!b?.fav) favorites = true;
+    if (a?.memo !== b?.memo) memos = true;
+  }
+  if (memos) hideTip();
+  const passages = JSON.stringify(before?.links) !== JSON.stringify(after?.links);
+  if (!folders.length && !favorites && !memos && !passages) return;
+  eachRoot(root => {
+    const list = root.querySelector(':scope > .directory-list');
+    let heightChanged = false;
+    for (const id of folders) {
+      const li = list?.querySelector(`li.folder[data-folder-id="${CSS.escape(id)}"]`);
+      if (!li) continue;
+      const scale = li.dataset.sbsScale;
+      decorateFolder(li, game.folders.get(id));
+      if (scale === li.dataset.sbsScale) continue;
+      heightChanged = true;
+      for (const item of li.querySelectorAll(':scope > ol.subdirectory > li.scene')) decorateScene(item, game.scenes.get(item.dataset.entryId));
+    }
+    if (heightChanged) stickTops(list);
+    for (const id of marks) {
+      const li = list?.querySelector(`li.scene[data-entry-id="${CSS.escape(id)}"]`);
+      if (li) updateMarks(li, scRec(id));
+    }
+    if (folders.length) renderCrumbs(root);
+    if (favorites) refreshOrder(root);
+    else if (folders.length || marks.length || (memos && S.text)) renderPanel(root);
+    if (passages) renderPass(root);
+  });
+}
+function rerenderDirectories() {
+  hideTip();
+  for (const app of dirApps()) {
+    if (app === ui.scenes || app.element?.querySelector(':scope > .directory-list')) app.render();
+  }
+}
 Hooks.once('init', () => {
   const reg = (k, o) => game.settings.register(ID, k, o);
-  reg('scStore', { scope: 'world', config: false, type: Object, default: {}, onChange: () => {
-    const before = JSON.stringify(canvas?.scene ? scRec(canvas.scene.id).fill ?? null : null);
-    _st = null; refresh();
-    if (canvas?.scene && JSON.stringify(scRec(canvas.scene.id).fill ?? null) !== before) drawFill();
-  } });
-  reg('scEnabled', { name: 'Habillage de l\'onglet Scènes', hint: 'Échelles, atlas, recherche, passages. Décocher rend l\'onglet d\'origine.', scope: 'user', config: true, type: Boolean, default: true, onChange: () => ui.scenes?.render() });
-  reg('scMemoMode', { scope: 'user', config: false, type: String, default: 'hold' });
+  reg('scStore', { scope: 'world', config: false, type: Object, default: {}, onChange: storeChanged });
+  reg('scEnabled', { name: 'Habillage de l\'onglet Scènes', hint: 'Échelles, atlas, recherche, passages. Décocher rend l\'onglet d\'origine.', scope: 'user', config: true, type: Boolean, default: true, onChange: rerenderDirectories });
+  reg('scMemoMode', { scope: 'user', config: false, type: String, default: 'hover', onChange: hideTip });
   reg('scMemoDelay', { scope: 'user', config: false, type: Number, default: 0.6 });
-  reg('scDensity', { scope: 'user', config: false, type: String, default: 'grande', onChange: () => refresh() });
-  reg('scSort', { scope: 'user', config: false, type: String, default: 'core', onChange: () => { refresh(); } });
-  reg('scTools', { name: 'Scènes : barre d\'outils en haut de l\'onglet', hint: 'Recherche, Arbre / Atlas, filtres, tri, favorites / récentes, passages. Désactivée par défaut.', scope: 'user', config: true, type: Boolean, default: false, onChange: () => refresh() });
-  reg('scMenu', { name: 'Scènes : clic droit', hint: 'Simple : Activer, Configurer, Précharger, Position de vue, Navigation, Permissions, Supprimer, Dupliquer, Scenery. Complet : tout, plus Mémo MJ, Favorite, Fond de la carte, Passages.', scope: 'user', config: true, type: String, choices: { simple: 'Simple', complet: 'Complet' }, default: 'simple', onChange: () => ui.scenes?.render() });
-  reg('scPins', { scope: 'user', config: false, type: Boolean, default: false, onChange: () => refresh() });
-  reg('scPass', { scope: 'user', config: false, type: Boolean, default: false, onChange: () => refresh() });
+  reg('scDensity', { scope: 'user', config: false, type: String, default: 'grande', onChange: () => eachRoot(setDensity) });
+  reg('scSort', { scope: 'user', config: false, type: String, default: 'core', onChange: () => eachRoot(refreshOrder) });
+  reg('scTools', { name: 'Scènes : barre d\'outils en haut de l\'onglet', hint: 'Recherche, Arbre / Atlas, filtres, tri, favorites / récentes, passages. Désactivée par défaut.', scope: 'user', config: true, type: Boolean, default: false, onChange: renderAll });
+  reg('scMenu', { name: 'Scènes : clic droit', hint: 'Le menu simple conserve les actions principales, le mémo, le fond, l’ambiance et la transition. Le menu complet affiche toutes les actions.', scope: 'user', config: true, type: String, choices: { simple: 'Simple', complet: 'Complet' }, default: 'simple', onChange: rerenderDirectories });
+  reg('scPins', { scope: 'user', config: false, type: Boolean, default: false, onChange: () => eachRoot(renderPins) });
+  reg('scPass', { scope: 'user', config: false, type: Boolean, default: false, onChange: () => eachRoot(renderPass) });
   game.settings.registerMenu(ID, 'scConfig', { name: 'Scènes : réglages', label: 'Réglages des scènes…', hint: 'Barre d\'outils, clic droit, mémo MJ, taille, fond des cartes.', icon: 'fa-solid fa-map', restricted: false, type: class extends foundry.applications.api.ApplicationV2 { static DEFAULT_OPTIONS = { id: 'sbs-menu-shim' }; async render() { await openConfig(); return this; } async _renderHTML() { return ''; } _replaceHTML() {} } });
   reg('scFillAuto', { scope: 'world', config: false, type: String, default: 'aucun', onChange: () => drawFill() });
   reg('scFillScope', { scope: 'world', config: false, type: String, default: 'etroites', onChange: () => drawFill() });
@@ -771,15 +908,36 @@ Hooks.on('canvasReady', () => {
   if (!game.user.isGM || !canvas.scene) return;
   const v = lsGet(LS.viewed, {}); v[canvas.scene.id] = Date.now();
   lsSet(LS.viewed, Object.fromEntries(Object.entries(v).sort((a, b) => b[1] - a[1]).slice(0, 40)));
-  for (const a of dirApps()) { renderPins(a.element); renderPass(a.element); }
+  const sortByVisit = G('scSort') === 'viewed';
+  eachRoot(root => {
+    if (sortByVisit) refreshOrder(root);
+    else if (S.pinTab === 'rec' && G('scPins')) renderPins(root);
+    if (G('scPass')) renderPass(root);
+  });
 });
 Hooks.on('updateScene', (s, ch) => {
-  if (ch.active === true && game.user.isGM && game.users.activeGM?.id === game.user.id) saveSt(x => { x.stats[s.id] = { ...(x.stats[s.id] ?? {}), active: Date.now() }; });
+  if (ch.active !== true || !game.user.isGM) return;
+  // Historique de ce MJ sur ce navigateur. Les anciennes dates de scStore.stats
+  // restent lisibles. L'activation n'écrit plus le réglage de tout le monde.
+  const key = activeKey(), activations = lsGet(key, {});
+  activations[s.id] = Date.now();
+  lsSet(key, activations);
+  if (G('scSort') === 'active') eachRoot(refreshOrder);
+  else eachRoot(root => {
+    const panel = root.querySelector(':scope > .sbs-panel .sbs-sgrid');
+    if (!panel) return;
+    const target = panel.querySelector(`[data-entry-id="${s.id}"]`);
+    const old = panel.querySelector('.sbs-live');
+    if ((!old && !target) || old?.parentElement === target) return;
+    old?.remove();
+    target?.append(old || mk('<span class="sbs-live fa-solid fa-bullseye"></span>'));
+    sources.delete(panel.closest('.sbs-panel'));
+  });
 });
 /* 1.35.5 : le remplissage du fond a son bouton dans les paramètres de la scène (onglet de base, sous l'image de fond) ;
  * il ouvre la même fenêtre que « Fond de la carte… » du clic droit, et dit à côté ce qui est réglé pour cette scène */
 Hooks.on('renderSceneConfig', (app, html) => { try {
-  if (!game.user.isGM) return; const root = elOf(html) ?? app.element; const s = app.document; if (!root || !s || root.querySelector('.sbs-fillrow')) return;
+  if (!game.user.isGM) return; const root = elOf(html) ?? app.element; const s = app.document; if (!root || !s || root.querySelector('.sbs-fillrow:not(.sbfx-row)')) return;
   const anchor = root.querySelector('[name="background.src"]')?.closest('.form-group'); if (!anchor) return;
   const label = () => { const m = scRec(s.id).fill?.mode; return !m ? 'Automatique (réglage général)' : m === 'aucun' ? 'Aucun' : (FILL_MODES[m] || m); };
   const row = document.createElement('div'); row.className = 'form-group sbs-fillrow';
@@ -789,33 +947,19 @@ Hooks.on('renderSceneConfig', (app, html) => { try {
   anchor.after(row);
 } catch (e) { console.error(`${ID} | paramètres de scène`, e); } });
 Hooks.on('getFolderContextOptions', (app, opts) => {
-  if (!isSceneDir(app)) return;
+  if (!isSceneDir(app) || !G('scEnabled') || !game.user.isGM) return;
   opts.push({ name: 'Habillage', icon: '<i class="fa-solid fa-palette"></i>', condition: () => game.user.isGM,
     callback: t => { const f = game.folders.get(elOf(t)?.closest('[data-folder-id]')?.dataset.folderId); if (f) openDecor(f); } });
 });
-/* clic droit « simple » : seulement Activer, Configurer, Permissions, Supprimer, Dupliquer (+ Scenery si le module est là) */
-const SIMPLE_KEEP = /^(SCENE\.Activate|SCENE\.Configure|SCENE\.Preload|SCENE\.ToggleNav|MonksSceneNavigation\.SetViewPosition|OWNERSHIP\.Configure|SIDEBAR\.Delete|SIDEBAR\.Duplicate|Activer|Activate|Configurer|Configure|Permissions|Configure Ownership|Supprimer|Delete|Dupliquer|Duplicate|Preload Scene|Précharger.*|Toggle Navigation|.*navigation.*|Set View Position|Position de vue.*|Définir la vue.*|Scenery.*|Ambiance et transition.*)$/i;
+/* Limiter le menu simple aux seules entrées du répertoire, sans toucher
+ * au prototype de ContextMenu ni aux actions inconnues des autres modules. */
+const SECONDARY = /^(?:SIDEBAR\.(?:Import|Export)(?:Data)?|DOCUMENT\.(?:Import|Export)(?:Data)?|SCENE\.(?:GenerateThumb(?:nail)?|CreateThumbnail|ClearFog|ResetFog)|(?:Import|Export)(?:er)? (?:Data|les données).*|Generate Thumbnail|Générer (?:la |une )?(?:miniature|vignette))$/i;
 function simpleMenu(opts) {
-  const lab = o => { const n = String(o.name ?? ''); const t = game.i18n.has?.(n) ? game.i18n.localize(n) : n; return `${n}|${t}`; };
-  const kept = opts.filter(o => lab(o).split('|').some(x => SIMPLE_KEEP.test(x.trim())));
-  opts.splice(0, opts.length, ...kept);
+  for (let i = opts.length - 1; i >= 0; i--) {
+    const key = String(opts[i].name ?? '').trim();
+    if (SECONDARY.test(key)) opts.splice(i, 1);
+  }
 }
-/* …et pour les entrées ajoutées par des modules chargés après nous : filtrage de `menuItems` juste avant le rendu du menu
- * (1.6.0 retirait les lignes du DOM pendant l'animation d'ouverture → le menu restait à 2 px de haut, « clic droit mort »). */
-Hooks.once('setup', () => {
-  const CM = foundry.applications?.ux?.ContextMenu?.implementation ?? foundry.applications?.ux?.ContextMenu; if (!CM?.prototype?.render) return;
-  const orig = CM.prototype.render;
-  CM.prototype.render = function (target, ...rest) {
-    try {
-      const el = target instanceof HTMLElement ? target : target?.[0];
-      if (el?.closest?.('#scenes .directory-item.entry, #scenes li.scene') && G('scMenu') !== 'complet' && Array.isArray(this.menuItems)) {
-        const lab = o => { const n = String(o.name ?? ''); const t = game.i18n.has?.(n) ? game.i18n.localize(n) : n; return [n, t]; };
-        this.menuItems = this.menuItems.filter(o => lab(o).some(x => SIMPLE_KEEP.test(x.trim())));
-      }
-    } catch (e) { console.warn(`${ID} | menu simple`, e); }
-    return orig.call(this, target, ...rest);
-  };
-});
 /* la barre de navigation des scènes (en haut) utilise le même hook : on n'y touche pas (Précharger, Position de vue, Rappeler les joueurs…) */
 const isNav = app => app === ui.nav || app?.id === 'navigation' || app?.id === 'scene-navigation' || /Navigation/.test(app?.constructor?.name ?? '');
 /* Précharger et Position de vue : ajoutés au clic droit des scènes s'ils n'y sont pas déjà (Monk's Scene Navigation les met seulement dans la barre) */
@@ -830,14 +974,15 @@ function navExtras(opts, sc) {
 }
 Hooks.on('getSceneContextOptions', (app, opts) => {
   if (isNav(app)) { const has = opts.some(o => /SetViewPosition|Set View|Position de vue|Définir la vue/i.test(`${o.name} ${game.i18n.localize(String(o.name ?? ''))}`)); if (!has) opts.push(setViewOpt(t => game.scenes.get(elOf(t)?.closest('[data-scene-id]')?.dataset.sceneId))); return; }
-  if (opts.some(o => o.sbsDone)) return;
+  if (!game.user.isGM || !G('scEnabled') || opts.some(o => o.sbsDone)) return;
   const sc = t => game.scenes.get(elOf(t)?.closest('[data-entry-id]')?.dataset.entryId);
-  if (G('scMenu') !== 'complet') { simpleMenu(opts); navExtras(opts, sc); return; }
+  const full = G('scMenu') === 'complet';
+  if (!full) simpleMenu(opts);
   navExtras(opts, sc);
   opts.push(
     { sbs: true, sbsDone: true, name: 'Mémo MJ', icon: '<i class="fa-solid fa-note-sticky"></i>', condition: () => game.user.isGM, callback: t => { const s = sc(t); if (s) openMemo(s); } },
-    { sbs: true, name: 'Favorite (oui / non)', icon: '<i class="fa-solid fa-star"></i>', condition: () => game.user.isGM, callback: t => { const s = sc(t); if (s) toggleFav(s); } },
     { sbs: true, name: 'Fond de la carte…', icon: '<i class="fa-solid fa-panorama"></i>', condition: () => game.user.isGM, callback: t => { const s = sc(t); if (s) openFill(s); } },
-    { sbs: true, name: 'Passages…', icon: '<i class="fa-solid fa-person-walking-arrow-right"></i>', condition: () => game.user.isGM, callback: t => { const s = sc(t); if (s) openPassages(s); } }
+    { sbs: true, name: 'Favorite (oui / non)', icon: '<i class="fa-solid fa-star"></i>', condition: () => game.user.isGM && (full || G('scPins')), callback: t => { const s = sc(t); if (s) toggleFav(s); } },
+    { sbs: true, name: 'Passages…', icon: '<i class="fa-solid fa-person-walking-arrow-right"></i>', condition: () => game.user.isGM && (full || G('scPass')), callback: t => { const s = sc(t); if (s) openPassages(s); } }
   );
 });

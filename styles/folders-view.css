@@ -7,22 +7,20 @@
   background: var(--cx-row) !important; border: 0; border-radius: 5px; box-shadow: none; filter: none; color: var(--cx-tx); text-shadow: none; cursor: pointer; transition: background .12s; }
 .directory.sbv.sbv li.folder.sbv-f > header::after, .directory.sbv.sbv li.folder.sbv-f > header > :is(.sbfr, .sbm-ic, .sbm-wm, .sbm-bg, i) { display: none; }
 .directory.sbv.sbv li.folder.sbv-f > header > .sbv-ic { flex: 0 0 24px; width: 24px; min-width: 24px; font-size: 18px; line-height: 1; text-align: center; color: var(--ink); opacity: 1; text-shadow: none; }
-.directory.sbv.sbv li.folder.sbv-f > header .folder-name { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 26px; align-items: center; column-gap: 8px; padding: 0; font: 500 14px/1.2 system-ui, 'Segoe UI', sans-serif !important; letter-spacing: 0; }
+.directory.sbv.sbv li.folder.sbv-f > header .folder-name { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; column-gap: 8px; padding: 0; font: 500 14px/1.2 system-ui, 'Segoe UI', sans-serif !important; letter-spacing: 0; }
 .directory.sbv.sbv.sbv-use li.folder.sbv-f > header .folder-name { font-size: 15px !important; }
 .directory.sbv.sbv li.folder.sbv-f > header .sbj-fn { display: block; padding: 0; line-height: 1.2; }
 .directory.sbv.sbv li.folder.sbv-f > header .sbv-full { display: none; grid-column: 1; font-size: 12px; font-weight: 400; line-height: 1.2; color: var(--cx-n); }
 .directory.sbv.sbv li.folder.sbv-f.expanded > header .sbv-full { display: block; }
-.directory.sbv.sbv li.folder.sbv-f > header .sbj-n { grid-column: 2; grid-row: 1; justify-self: end; border: 0; background: none; padding: 0; font: 500 12px/1.4 system-ui, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; color: var(--cx-n); opacity: 1; }
 /* cinq états distincts : survol = fond · clavier = contour · ouvert = filet de la couleur du dossier · dernier ouvert = or · dépôt = celui de Foundry */
 .directory.sbv.sbv li.folder.sbv-f > header:hover { background: #242F43 !important; box-shadow: none; filter: none; }
 .directory.sbv.sbv li.folder.sbv-f.expanded > header { box-shadow: inset 0 -2px 0 var(--ink); }
 .directory.sbv.sbv li.folder.sbv-f.sbv-last > header { background: #2E2A2C !important; color: #FFEBC4; box-shadow: inset 3px 0 0 var(--cx-or); }
 .directory.sbv.sbv li.folder.sbv-f.sbv-last.expanded > header { box-shadow: inset 3px 0 0 var(--cx-or), inset 0 -2px 0 var(--ink); }
 .directory.sbv.sbv :is(li.folder.sbv-f > header, .sbv-gb):focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
-/* créer : par-dessus le compteur, sans décaler le nom ; toujours là au doigt */
+/* créer : sans décaler le nom ; toujours là au doigt */
 .directory.sbv.sbv li.folder.sbv-f > header .create-button { background: #242F43 !important; color: var(--cx-tx); }
 .directory.sbv.sbv li.folder.sbv-f > header:is(:focus-visible, :has(:focus-visible)) .create-button { opacity: 1; pointer-events: auto; }
-@media (hover: hover) { .directory.sbv.sbv.sbv-gm li.folder.sbv-f > header:is(:hover, :focus-visible, :has(:focus-visible)) .sbj-n { opacity: 0; } }
 /* groupes */
 .directory.sbv li.sbv-g { list-style: none; margin: 0; padding: 0; }
 .directory.sbv .sbv-gb { display: flex; align-items: center; gap: 9px; width: 100%; height: auto; min-height: 32px; margin: 0; padding: 7px 6px 5px; background: none; border: 0; box-shadow: none; color: var(--cx-or); font: 700 13px/1.4 'Cinzel', Georgia, serif; letter-spacing: .06em; text-align: left; cursor: pointer; }
@@ -45,7 +43,6 @@
 .directory.sbv.sbv ol.subdirectory li.folder > header > :is(.sbfr, .sbm-wm, .sbm-bg), .directory.sbv.sbv ol.subdirectory li.folder > header::after { display: none; }
 .directory.sbv.sbv ol.subdirectory li.folder > header > i { color: var(--ink, #B9C3D6); font-size: 13px; text-shadow: none; }
 .directory.sbv.sbv ol.subdirectory li.folder > header .folder-name { font: 500 14px/1.2 system-ui, 'Segoe UI', sans-serif !important; letter-spacing: 0; }
-.directory.sbv.sbv ol.subdirectory li.folder > header .sbj-n { border: 0; background: none; padding: 0; font: 500 12px/1.4 system-ui, 'Segoe UI', sans-serif; color: var(--cx-n); opacity: 1; }
 .directory.sbv.sbv li.folder > ol.subdirectory { background: linear-gradient(180deg, color-mix(in srgb, var(--ink, #B9C3D6) 60%, transparent), transparent) 0 0 / 1px 100% no-repeat; }
 /* fenêtre « Groupe, nom court et icône » */
 .sbv-dlg .sbv-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 4px; margin-top: 8px; }

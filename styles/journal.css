@@ -34,7 +34,6 @@
 .sbj li.folder > header.folder-header .folder-name, .sbi li.folder > header.folder-header .folder-name, .sba li.folder > header.folder-header .folder-name, .sbj li.folder > header.folder-header h3, .sbi li.folder > header.folder-header h3, .sba li.folder > header.folder-header h3 { font-family: var(--sbj-ui); font-size: 12.5px !important; font-weight: 600; line-height: 1; margin: 0; padding-top: 2px; }
 .sbj li.folder > header.folder-header > i, .sbi li.folder > header.folder-header > i, .sba li.folder > header.folder-header > i { color: #fff; opacity: .9; font-size: 12px; width: 14px; text-align: center; }
 .sbj li.folder > header.folder-header .folder-name, .sbi li.folder > header.folder-header .folder-name, .sba li.folder > header.folder-header .folder-name { color: inherit; text-shadow: none; display: inline-flex; align-items: center; gap: 6px; }
-.sbj li.folder > header .sbj-n { font-family: var(--sbj-mono); font-weight: 400; font-size: 10px; color: #fff; opacity: .8; border: 1px solid rgba(255,255,255,.35); border-radius: 8px; padding: 0 5px; line-height: 14px; }
 .sbj li.folder > header .create-button, .sbi li.folder > header .create-button, .sba li.folder > header .create-button { color: #fff; opacity: .7; background: none; border: none; width: 22px; height: 22px; } .sbj li.folder > header .create-button:hover, .sbi li.folder > header .create-button:hover, .sba li.folder > header .create-button:hover { color: var(--sbj-acc); }
 .sbj li.folder > ol.subdirectory, .sbi li.folder > ol.subdirectory, .sba li.folder > ol.subdirectory { margin-left: 0; padding-left: 10px; border-left: 1px solid var(--sbj-line); }
 .sbj li.folder.collapsed > ol.subdirectory, .sbi li.folder.collapsed > ol.subdirectory, .sba li.folder.collapsed > ol.subdirectory { display: none; }
@@ -314,7 +313,6 @@ img.thumbnail.sbj-contain, img.sbj-thumb.sbj-contain { background: var(--sbj-s2,
 :is(.sbj, .sbi, .sba) li.folder > header.folder-header:hover::after { left: 110%; opacity: 1; }
 :is(.sbj, .sbi, .sba) li.folder.expanded > header.folder-header { border-bottom-left-radius: 4px; border-bottom-right-radius: 4px; }
 :is(.sbj, .sbi, .sba) li.folder > header.folder-header > i { color: #fff; opacity: .95; filter: drop-shadow(0 0 4px color-mix(in srgb, var(--fc, #4a5a80) 80%, transparent)); }
-:is(.sbj, .sbi, .sba) li.folder > header .sbj-n { background: rgba(0,0,0,.28); border-color: rgba(255,255,255,.28); }
 
 /* arborescence : retrait par niveau, fil vertical à la couleur du dossier parent, petit embranchement vers chaque élément */
 :is(.sbj, .sbi, .sba) li.folder > ol.subdirectory { position: relative; margin: 0 0 4px 16px; padding: 2px 0 2px 12px; border-left: none;
@@ -360,7 +358,6 @@ img.thumbnail.sbj-contain, img.sbj-thumb.sbj-contain { background: var(--sbj-s2,
 :is(.sbj, .sbi, .sba) ol.subdirectory ol.subdirectory li.folder > header.folder-header { --sbj-lh: calc(var(--sbj-fh, 32px) * var(--sbj-sh3, .85)); --sbj-lt: var(--sbj-st3, 1); }
 :is(.sbj, .sbi, .sba) ol.subdirectory li.folder > header.folder-header :is(.folder-name, h3) { font-size: calc(min(var(--sbj-lh) * .6, clamp(11px, var(--sbj-lh) * .4, 15px)) * var(--sbj-ffk, 1) * var(--sbj-fts, 1) * var(--sbj-lt, 1)) !important; font-weight: 700; }
 :is(.sbj, .sbi, .sba) ol.subdirectory li.folder > header.folder-header > i { font-size: min(var(--sbj-lh) * .5, clamp(10px, var(--sbj-lh) * .36, 15px)); }
-:is(.sbj, .sbi, .sba) ol.subdirectory li.folder > header .sbj-n { font-size: min(10px, calc(var(--sbj-lh) * .34)); }
 :is(.sbj, .sbi, .sba) li.folder > ol.subdirectory > li.folder::after { top: calc(var(--sbj-fh, 32px) * var(--sbj-sh2, .9) / 2 + 3px); }
 :is(.sbj, .sbi, .sba) ol.subdirectory li.folder > ol.subdirectory > li.folder::after { top: calc(var(--sbj-fh, 32px) * var(--sbj-sh3, .85) / 2 + 3px); }
 .sbm ol.subdirectory li.folder > header.sbm-fcard .folder-name { font-size: calc(13.5px * var(--sbj-ffk, 1) * var(--sbj-fts, 1) * var(--sbj-st2, 1)); font-weight: 700; }
@@ -369,16 +366,13 @@ img.thumbnail.sbj-contain, img.sbj-thumb.sbj-contain { background: var(--sbj-s2,
 html.sbj-fclassic :is(.sbj, .sbi, .sba) li.folder > header.folder-header :is(.folder-name, h3) { font-family: var(--sbj-ui) !important; font-size: 12.5px !important; font-weight: 600; letter-spacing: .02em; padding-top: 2px; }
 html.sbj-fclassic :is(.sbj, .sbi, .sba) ol.subdirectory li.folder > header.folder-header :is(.folder-name, h3) { font-size: 12px !important; }
 html.sbj-fclassic :is(.sbj, .sbi, .sba) li.folder > header.folder-header > i { font-size: 12px; }
-html.sbj-fclassic :is(.sbj, .sbi, .sba) li.folder > header .sbj-n { font-size: 10px; }
 html.sbj-fclassic .sbm li.folder > header.sbm-fcard .folder-name { font-family: inherit; font-size: 14px; font-weight: 700; }
 :is(.sbj, .sbi, .sba) li.folder > header .sbj-fn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: .08em 0; }
 :is(.sbj, .sbi, .sba) li.folder > header.folder-header > i { font-size: calc(var(--sbj-fh, 32px) * .4); width: auto; min-width: 1.1em; }
-:is(.sbj, .sbi, .sba) li.folder > header .sbj-n { flex: 0 0 auto; font-size: max(10px, calc(var(--sbj-fh, 32px) * .3)); line-height: 1.35; padding: 0 .45em; }
 :is(.sbj, .sbi, .sba) li.folder > header .create-button { flex: 0 0 auto; }
 /* autres onglets habillés (cartes de dossier) : même police et même graisse */
 .sbm li.folder > header.sbm-fcard .folder-name { font-family: var(--sbj-ff, 'Exo 2', 'Signika', sans-serif); font-weight: 800; font-size: calc(42px * .42 * var(--sbj-ffk, 1) * var(--sbj-fts, 1)); line-height: 1.05; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sbs li.folder > header.sbs-card .folder-name { font-family: var(--sbj-ff, 'Exo 2', 'Signika', sans-serif); }
-:is(.sbj, .sbi, .sba) li.folder > header .sbj-fn.sbj-fn2 { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: .64em; line-height: 1.02; text-overflow: clip; padding: 0; }
 
 /* ═════════ 1.16 · fluidité + modes (actuel / technique Roll20 / full Roll20) ═════════ */
 /* fluidité (tous les modes) : pas de filtre sur les icônes (coûteux à repeindre), lignes hors écran non calculées, bandeau isolé */
@@ -396,7 +390,7 @@ html.sbj-fclassic.sbj-uniform :is(.sbj, .sbi, .sba) li.folder > header.folder-he
 /* technique Roll20 : le nom s'affiche en entier (plusieurs lignes alignées sous le texte), le bandeau grandit ; retrait 30 px plafonné après le 4e niveau */
 html.sbj-wrap :is(.sbj, .sbi, .sba) li.folder > header.folder-header { height: auto !important; min-height: var(--sbj-fh, 32px); padding-top: 4px; padding-bottom: 4px; }
 html.sbj-wrap :is(.sbj, .sbi, .sba) ol.subdirectory li.folder > header.folder-header { min-height: var(--sbj-lh, 28px); }
-html.sbj-wrap :is(.sbj, .sbi, .sba) li.folder > header .sbj-fn, html.sbj-wrap :is(.sbj, .sbi, .sba) li.folder > header .sbj-fn.sbj-fn2 { display: block; flex: 1 1 auto; min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; word-break: normal; hyphens: auto; -webkit-line-clamp: unset; line-height: 1.12; padding: .06em 0; font-size: inherit; }
+html.sbj-wrap :is(.sbj, .sbi, .sba) li.folder > header .sbj-fn { display: block; flex: 1 1 auto; min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; word-break: normal; hyphens: auto; -webkit-line-clamp: unset; line-height: 1.12; padding: .06em 0; font-size: inherit; }
 html.sbj-wrap :is(.sbj, .sbi, .sba) li.folder > header.folder-header :is(.folder-name, h3) { align-items: center; flex: 1 1 0; }
 /* boutons « créer » : ils n'apparaissent qu'au survol, par-dessus le bout du bandeau → le nom garde toute la largeur */
 html.sbj-wrap :is(.sbj, .sbi, .sba) li.folder > header.folder-header .create-button { position: absolute; top: 50%; translate: 0 -50%; right: 4px; width: 22px; min-width: 22px; height: 22px; padding: 0; margin: 0; opacity: 0; pointer-events: none; border-radius: 5px; background: rgba(6, 9, 20, .82) !important; z-index: 2; }
@@ -421,7 +415,6 @@ html.sbj-r20 :is(.sbj, .sbi, .sba) li.folder > header.folder-header::before { co
 html.sbj-r20 :is(.sbj, .sbi, .sba) li.folder.expanded > header.folder-header::before { content: "–"; }
 html.sbj-r20 :is(.sbj, .sbi, .sba) li.folder > header.folder-header :is(.folder-name, h3), html.sbj-r20 :is(.sbj, .sbi, .sba) ol.subdirectory li.folder > header.folder-header :is(.folder-name, h3) {
   font-family: var(--r20-ff) !important; font-weight: 700; color: var(--r20-tx); letter-spacing: 0; font-size: calc(var(--sbj-fh, 32px) * .4 * var(--sbj-fts, 1)) !important; }
-html.sbj-r20 :is(.sbj, .sbi, .sba) li.folder > header .sbj-n { background: #f0f0f0; border-color: #ddd; color: var(--r20-dim); opacity: 1; font-size: 10px; }
 html.sbj-r20 :is(.sbj, .sbi, .sba) li.folder > header .create-button { color: var(--r20-dim); }
 html.sbj-r20 :is(.sbj, .sbi, .sba) li.folder > ol.subdirectory { margin: 0 0 0 30px; padding: 0; background: none; }
 html.sbj-r20 :is(.sbj, .sbi, .sba) li.folder:not([data-folder-depth="1"], [data-folder-depth="2"], [data-folder-depth="3"], [data-folder-depth="4"]) > ol.subdirectory { margin-left: 0; }
@@ -531,7 +524,7 @@ html.sbj-nosticky #sidebar li.folder > :is(.folder-header, header.sbm-fcard, hea
 /* 1.31.2 · mode « Actuel » aussi : un nom de dossier trop long passe à la ligne (taille d'origine), le bandeau grandit */
 html:not(.sbj-wrap) :is(.sbj, .sbi, .sba) li.folder > header.folder-header { height: auto !important; min-height: var(--sbj-fh, 32px); padding-top: 4px; padding-bottom: 4px; }
 html:not(.sbj-wrap) :is(.sbj, .sbi, .sba) ol.subdirectory li.folder > header.folder-header { min-height: var(--sbj-lh, 28px); }
-html:not(.sbj-wrap) :is(.sbj, .sbi, .sba) li.folder > header .sbj-fn, html:not(.sbj-wrap) :is(.sbj, .sbi, .sba) li.folder > header .sbj-fn.sbj-fn2 { display: block; flex: 1 1 auto; min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; word-break: normal; hyphens: auto; -webkit-line-clamp: unset; line-height: 1.12; padding: .06em 0; font-size: inherit; }
+html:not(.sbj-wrap) :is(.sbj, .sbi, .sba) li.folder > header .sbj-fn { display: block; flex: 1 1 auto; min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; word-break: normal; hyphens: auto; -webkit-line-clamp: unset; line-height: 1.12; padding: .06em 0; font-size: inherit; }
 html:not(.sbj-wrap) :is(.sbj, .sbi, .sba) li.folder > header.folder-header :is(.folder-name, h3) { align-items: center; flex: 1 1 0; min-width: 0; }
 
 /* 1.35 — bouton palette du chat (MJ) et menu des thèmes */

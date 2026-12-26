@@ -1,33 +1,18 @@
-/* Sidebar Manhwa — volet Scènes · v1.4.2 */
+/* Sidebar Manhwa — volet Scènes */
 
 /* ---------- carte de dossier : socle commun ---------- */
-/* Effet vitre : fond sombre, image, teinte translucide, cadre, filigrane, puis reflet par-dessus. */
+/* Teinte native du dossier et une seule couche si une image est fournie. */
 .sbs-card {
   position: relative; isolation: isolate; overflow: hidden;
-  background: #0a0c14 !important;
-  border: 1px solid rgba(255, 255, 255, .16) !important;
-  -webkit-backdrop-filter: blur(6px) saturate(1.3); backdrop-filter: blur(6px) saturate(1.3);
+  background: color-mix(in srgb, var(--sbs-accent, #3b4266) 40%, #0a0c14) !important;
+  border: 1px solid color-mix(in srgb, var(--sbs-accent, #3b4266) 70%, #babfd1) !important;
   color: #f4f5fb !important; text-shadow: 0 1px 2px rgba(0, 0, 0, .9);
 }
 .sbs-card > .sbs-bg {
-  position: absolute; inset: 0; z-index: -4; pointer-events: none;
-  background: var(--sbs-img) var(--sbs-pos, 50% 50%) / cover no-repeat; opacity: var(--sbs-op, .4);
+  position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: var(--sbs-img, none) var(--sbs-pos, 50% 50%) / cover no-repeat; opacity: var(--sbs-op, .4);
 }
-.sbs-card > .sbs-tint {
-  position: absolute; inset: 0; z-index: -3; pointer-events: none;
-  background: linear-gradient(var(--sbs-ang, 110deg), color-mix(in srgb, var(--sbs-c1, #3b4266) 62%, transparent) 0%, color-mix(in srgb, var(--sbs-c2, #080a12) 74%, transparent) 100%);
-}
-.sbs-card > .sbs-wm { position: absolute; right: 6px; top: 50%; z-index: -2; transform: translateY(-50%) rotate(-10deg); font-size: 2.4em; opacity: .14; color: #fff; pointer-events: none; text-shadow: none; }
-.sbs-card > .sbs-fr { position: absolute; inset: 0; z-index: -2; pointer-events: none; }
-.sbs-gl {
-  position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: inherit;
-  background:
-    linear-gradient(162deg, rgba(255, 255, 255, .26) 0%, rgba(255, 255, 255, .07) 32%, rgba(255, 255, 255, 0) 33%),
-    linear-gradient(112deg, transparent 56%, rgba(255, 255, 255, .09) 58%, rgba(255, 255, 255, .03) 63%, transparent 64%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), inset 1px 0 0 rgba(255, 255, 255, .12), inset 0 -1px 0 rgba(0, 0, 0, .45);
-}
-.sbs-ic { flex: 0 0 20px; width: 20px; text-align: center; color: #fff; text-shadow: 0 0 6px var(--sbs-accent, #8d99ae), 0 1px 2px #000; }
-.sbs-n { flex: 0 0 auto; min-width: 20px; padding: 1px 6px; border-radius: 9px; text-align: center; font-size: 10.5px; font-weight: 600; background: rgba(0, 0, 0, .45); border: 1px solid rgba(255, 255, 255, .16); }
+.sbs-ic { flex: 0 0 20px; width: 20px; text-align: center; color: #fff; }
 
 /* ---------- les cinq échelles : cinq formes ---------- */
 .sbs li.folder > header.sbs-card { position: sticky; display: flex; align-items: center; gap: 7px; }
@@ -35,10 +20,9 @@
 .sbs li.folder > header.sbs-card .folder-name { flex: 1 1 auto; min-width: 0; }
 
 /* Monde : grande bannière */
-.sbs-card.sbs-monde { min-height: 58px; margin: 6px 3px 2px; padding: 0 10px; border-radius: 8px; border-bottom: 2px solid var(--sbs-accent) !important; box-shadow: 0 3px 10px rgba(0, 0, 0, .45); }
+.sbs-card.sbs-monde { min-height: 58px; margin: 6px 3px 2px; padding: 0 10px; border-radius: 8px; border-bottom: 2px solid var(--sbs-accent) !important; }
 .sbs-card.sbs-monde .folder-name, .sbs-card.sbs-monde .sbs-an b { font-size: 16px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
 .sbs-card.sbs-monde .sbs-ic { font-size: 18px; flex-basis: 24px; width: 24px; }
-.sbs-card.sbs-monde > .sbs-wm { font-size: 3.4em; opacity: .16; }
 /* Région : carte aux coins coupés */
 .sbs-card.sbs-region { min-height: 46px; margin: 4px 3px 2px 6px; padding: 0 12px; clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px), 0 0); font-weight: 700; letter-spacing: .04em; }
 .sbs-card.sbs-region .folder-name, .sbs-card.sbs-region .sbs-an b { font-size: 14px; }
@@ -46,37 +30,21 @@
 .sbs-card.sbs-zone { min-height: 36px; margin: 3px 3px 1px 10px; padding: 0 18px 0 9px; clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 0 100%); font-weight: 600; }
 /* Quartier : bandeau fin, bande de couleur */
 .sbs-card.sbs-quartier { min-height: 28px; margin: 2px 3px 1px 14px; padding: 0 8px; border-radius: 3px; border-left: 4px solid var(--sbs-accent) !important; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
-.sbs-card.sbs-quartier > .sbs-tint { background: linear-gradient(90deg, color-mix(in srgb, var(--sbs-c1) 58%, transparent) 0%, rgba(13, 16, 25, .35) 85%); }
-.sbs-card.sbs-quartier > .sbs-wm { display: none; }
-/* Intérieur : pièce encadrée, porte */
-.sbs-card.sbs-interieur > .sbs-tint { background: linear-gradient(90deg, color-mix(in srgb, var(--sbs-accent) 14%, transparent), rgba(255, 255, 255, .02)); }
-.sbs-card.sbs-interieur { min-height: 26px; margin: 2px 6px 1px 18px; padding: 0 8px; border-radius: 2px; font-size: 12px; font-style: italic; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sbs-accent) 75%, transparent), inset 0 0 0 3px #10131d, inset 0 0 0 4px color-mix(in srgb, var(--sbs-accent) 30%, transparent); }
-.sbs-card.sbs-interieur > .sbs-wm { display: none; }
-.sbs-card.sbs-interieur .sbs-ic { color: var(--sbs-accent); filter: brightness(1.4); text-shadow: none; }
-
-/* ---------- cadres par monde ---------- */
-.sbs-card.sbs-quartier > .sbs-fr, .sbs-card.sbs-interieur > .sbs-fr { display: none; }
+/* Intérieur */
+.sbs-card.sbs-interieur { min-height: 26px; margin: 2px 6px 1px 18px; padding: 0 8px; border-radius: 2px; font-size: 12px; font-style: italic; }
+.sbs-card.sbs-interieur .sbs-ic { color: color-mix(in srgb, var(--sbs-accent) 43%, #fff); }
 
 /* ---------- scènes dans l'arbre ---------- */
 .sbs > .directory-list { display: flex; flex-direction: column; }
 .sbs > .directory-list > li, .sbs ol.subdirectory > li { flex-shrink: 0; }
 .sbs li.folder.expanded > ol.subdirectory { display: flex; flex-direction: column; }
-/* les maps : effet vitre marqué (cadre lumineux, reflet, étiquette en verre dépoli) */
-.sbs li.scene.sbs-sc { position: relative; margin: 4px 6px; border-radius: 10px; overflow: hidden; border: 1px solid rgba(255, 255, 255, .24); box-shadow: 0 5px 14px rgba(0, 0, 0, .5); background: #0a0c14; }
+.sbs li.scene.sbs-sc { position: relative; margin: 4px 6px; border-radius: 10px; overflow: hidden; border: 1px solid rgba(255, 255, 255, .24); background: #0a0c14; }
 .sbs li.scene.sbs-sc:hover { border-color: color-mix(in srgb, var(--sbs-accent, #fff) 70%, #fff); }
 .sbs li.scene.sbs-sc img.thumbnail { object-fit: cover; }
-.sbs li.scene.sbs-sc > .sbs-gl { z-index: 1; }
-.sbs li.scene.sbs-sc > .sbs-gl, .sbs-scard > .sbs-gl, .sbs-pin > .sbs-gl {
-  background:
-    linear-gradient(158deg, rgba(255, 255, 255, .32) 0%, rgba(255, 255, 255, .1) 28%, rgba(255, 255, 255, 0) 29%),
-    linear-gradient(112deg, transparent 54%, rgba(255, 255, 255, .12) 56%, rgba(255, 255, 255, .04) 62%, transparent 63%),
-    linear-gradient(transparent 70%, rgba(0, 0, 0, .25));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), inset 0 0 0 1px rgba(255, 255, 255, .1), inset 0 0 22px rgba(255, 255, 255, .07), inset 0 -1px 0 rgba(0, 0, 0, .5);
-}
 .sbs li.scene.sbs-sc .entry-name { z-index: 2; }
 .sbs li.scene.sbs-sc .entry-name > div {
-  background: rgba(12, 14, 24, .36) !important; -webkit-backdrop-filter: blur(9px) saturate(1.4); backdrop-filter: blur(9px) saturate(1.4);
-  border: 1px solid rgba(255, 255, 255, .24); border-radius: 8px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 2px 8px rgba(0, 0, 0, .4);
+  background: rgba(12, 14, 24, .76) !important;
+  border: 1px solid rgba(255, 255, 255, .18); border-radius: 8px;
 }
 .sbs li.scene.sbs-sc.sbs-in { border-style: dashed; }
 
@@ -86,7 +54,7 @@
 .sbs.sbs-d-moyenne li.scene.sbs-sc { height: 56px !important; min-height: 56px; }
 .sbs.sbs-d-moyenne li.scene.sbs-sc img.thumbnail { object-fit: cover; }
 .sbs.sbs-d-liste li.scene.sbs-sc { height: 32px !important; min-height: 32px; align-items: center; border-radius: 7px; }
-.sbs.sbs-d-liste li.scene.sbs-sc .entry-name > div { background: none !important; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; padding: 0; }
+.sbs.sbs-d-liste li.scene.sbs-sc .entry-name > div { background: none !important; border: 0; box-shadow: none; padding: 0; }
 .sbs.sbs-d-liste li.scene.sbs-sc img.thumbnail { position: static; flex: 0 0 44px; width: 44px; height: 26px; object-fit: cover; border-radius: 3px; margin: 0 6px 0 4px; opacity: 1; }
 .sbs.sbs-d-liste li.scene.sbs-sc .entry-name { position: static; flex: 1 1 auto; min-width: 0; background: none; padding: 0; font-size: 12.5px; text-shadow: none; }
 .sbs-flash { animation: sbs-flash 1.4s ease-out 1; }
@@ -132,9 +100,8 @@
 .sbs-ptabs a.on { color: #ffd166; font-weight: 700; }
 .sbs-ptabs b { padding: 0 5px; border-radius: 8px; background: #23283d; color: #cfd3e6; font-size: 10px; }
 .sbs-strip { display: flex; gap: 5px; overflow-x: auto; padding: 4px 0 2px; scrollbar-width: thin; }
-.sbs-pin { position: relative; flex: 0 0 74px; height: 44px; border-radius: 6px; overflow: hidden; background: #1b1e2d var(--t) center / cover no-repeat; border: 1px solid rgba(255, 255, 255, .22); cursor: pointer; }
-.sbs-pin .sbs-pn { position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 4px; font-size: 9.5px; line-height: 1.2; color: #fff; background: rgba(12, 14, 24, .45); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); border-top: 1px solid rgba(255, 255, 255, .18); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sbs-pin .sbs-gl { z-index: 1; }
+.sbs-pin { position: relative; flex: 0 0 74px; height: 44px; border-radius: 6px; overflow: hidden; background: #1b1e2d var(--t, none) center / cover no-repeat; border: 1px solid rgba(255, 255, 255, .22); cursor: pointer; }
+.sbs-pin .sbs-pn { position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 4px; font-size: 9.5px; line-height: 1.2; color: #fff; background: rgba(12, 14, 24, .8); border-top: 1px solid rgba(255, 255, 255, .18); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sbs-pin:hover { border-color: #ffd166; }
 .sbs-empty { margin: 4px; color: #8b91ad; font-style: italic; font-size: 11.5px; }
 
@@ -167,7 +134,7 @@
 .sbs-row { display: flex; align-items: center; gap: 7px; padding: 3px 4px; border-radius: 5px; border-left: 3px solid var(--sbs-accent); background: #12151f; cursor: pointer; color: #e6e8f3; }
 .sbs-row:hover { background: #1a1e2d; }
 .sbs-row.sbs-in { border-left-style: dashed; }
-.sbs-th { flex: 0 0 52px; height: 30px; border-radius: 3px; background: #1b1e2d var(--t) center / cover no-repeat; }
+.sbs-th { flex: 0 0 52px; height: 30px; border-radius: 3px; background: #1b1e2d var(--t, none) center / cover no-repeat; }
 .sbs-rt { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
 .sbs-rt b { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sbs-rt small { display: flex; gap: 4px; align-items: center; font-size: 10px; color: #8b91ad; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -180,7 +147,7 @@
 .sbs-acard.sbs-region { clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px), 0 0); border-radius: 0; }
 .sbs-acard.sbs-zone { clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 0 100%); border-radius: 0; padding-right: 16px; }
 .sbs-acard.sbs-quartier, .sbs-acard.sbs-interieur { min-height: 58px; text-transform: none; font-style: normal; }
-.sbs-acard:hover { filter: brightness(1.15); }
+.sbs-acard:hover { border-color: #ffd166 !important; }
 .sbs-an { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
 .sbs-an b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sbs-an small { font-size: 10px; opacity: .85; font-weight: 400; letter-spacing: 0; text-transform: none; font-style: normal; }
@@ -189,16 +156,15 @@
 .sbs-acard.sbs-monde .sbs-an b { letter-spacing: .06em; }
 .sbs-acard.sbs-quartier .sbs-an b { text-transform: none; }
 .sbs-sgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.sbs-scard { position: relative; aspect-ratio: 16 / 10; border-radius: 8px; overflow: hidden; background: #1b1e2d var(--t) center / cover no-repeat; border: 1px solid rgba(255, 255, 255, .22); box-shadow: 0 4px 12px rgba(0, 0, 0, .45); cursor: pointer; }
-.sbs-scard > .sbs-gl { z-index: 1; }
+.sbs-scard { position: relative; aspect-ratio: 16 / 10; border-radius: 8px; overflow: hidden; background: #1b1e2d var(--t, none) center / cover no-repeat; border: 1px solid rgba(255, 255, 255, .22); cursor: pointer; }
 .sbs-scard:hover { border-color: #ffd166; }
 .sbs-scard.sbs-in { border: 1px dashed color-mix(in srgb, #fff 45%, transparent); }
-.sbs-sn { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; padding: 3px 6px; font-size: 11px; line-height: 1.2; color: #fff; background: rgba(12, 14, 24, .42); -webkit-backdrop-filter: blur(8px) saturate(1.3); backdrop-filter: blur(8px) saturate(1.3); border-top: 1px solid rgba(255, 255, 255, .2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sbs-sn { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; padding: 3px 6px; font-size: 11px; line-height: 1.2; color: #fff; background: rgba(12, 14, 24, .8); border-top: 1px solid rgba(255, 255, 255, .2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sbs-live { z-index: 2; }
 .sbs-live { position: absolute; top: 4px; right: 5px; color: #ffd166; text-shadow: 0 0 6px #000; font-size: 11px; }
 
 /* ---------- mémo ---------- */
-#sbs-memo { display: none; position: fixed; z-index: 1000; max-width: 280px; padding: 8px 10px; border-radius: 8px; background: rgba(13, 15, 26, .96); border: 1px solid #ffd166; box-shadow: 0 6px 22px rgba(0, 0, 0, .6); color: #eef0fa; font-size: 12.5px; pointer-events: none; }
+#sbs-memo { display: none; position: fixed; z-index: 1000; max-width: min(280px, calc(100vw - 16px)); overflow-wrap: anywhere; padding: 8px 10px; border-radius: 8px; background: rgba(13, 15, 26, .96); border: 1px solid #ffd166; box-shadow: 0 6px 22px rgba(0, 0, 0, .6); color: #eef0fa; font-size: 12.5px; pointer-events: none; }
 #sbs-memo h6 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: #ffd166; font-size: 12px; }
 #sbs-memo p { margin: 0; line-height: 1.4; }
 
@@ -213,9 +179,6 @@
 .sbs-hit:hover { background: #222840; }
 .sbs-hit small { font-size: 10px; color: #8b91ad; }
 .sbs-cfg select, .sbs-decor select { background: #1b1e2d !important; color: #f0f1f8 !important; border: 1px solid #343a55 !important; border-radius: 5px; height: 28px; }
-/* performance : légendes des vignettes sans flou (une par scène) */
-.sbs-pin .sbs-pn, .sbs-sn { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-.sbs-pin .sbs-pn, .sbs-sn { background: linear-gradient(180deg, rgba(12, 14, 24, .55), rgba(12, 14, 24, .78)) !important; text-shadow: 0 1px 2px #000; }
 
 /* ===== 1.24 — fondu entre les scènes ===== */
 
@@ -252,9 +215,9 @@
 #scene-navigation.sbm-nav li.sbm-nf > .folder-name i { color: #fff; filter: drop-shadow(0 0 4px var(--fc)); }
 #scene-navigation.sbm-nav li.sbm-nf > em { flex: none; font: 600 10px "Signika", sans-serif; font-style: normal; padding: 0 6px; border-radius: 8px; background: #0006; border: 1px solid #ffffff2a; color: #dfe8ff; pointer-events: none; }
 
-/* ===== 1.25 — onglet Scènes : scène active = cadre néon vert ; noms des cartes lisibles ===== */
-.sbs li.scene.sbs-sc.sbm-active, li.directory-item.scene.sbm-active { border: 1px solid #3ddc84 !important; box-shadow: 0 0 0 1px #3ddc84, 0 0 14px -2px #3ddc84, inset 0 0 14px -6px #3ddc84 !important; }
-.sbs li.scene.sbs-sc .entry-name { color: #fff !important; font-weight: 700; letter-spacing: .02em; text-shadow: 0 0 2px #000, 0 1px 3px #000, 0 0 10px #000d, 0 0 18px #0009 !important; background: radial-gradient(ellipse 70% 60% at 50% 50%, #05070fa6, transparent 78%); }
+/* ===== Onglet Scènes · repère vert de la scène active ===== */
+.sbs li.scene.sbs-sc.sbm-active, li.directory-item.scene.sbm-active { border: 1px solid #3ddc84 !important; box-shadow: 0 0 5px -1px #3ddc8466 !important; }
+.sbs li.scene.sbs-sc .entry-name { color: #fff !important; font-weight: 700; letter-spacing: .02em; text-shadow: 0 1px 3px #000 !important; }
 /* 1.25.1 — Foundry coupe les clics sur la barre (sauf .ui-control) : on les rend à l'en-tête, au Retour et à la liste (défilement molette) */
 #scene-navigation.sbm-nav .sbm-nf-root, #scene-navigation.sbm-nav .sbm-nav-head, #scene-navigation.sbm-nav .sbm-nav-back, #scene-navigation.sbm-nav .sbm-nav-crumb { pointer-events: auto !important; }
 #scene-navigation.sbm-nav .sbm-nf-root:has(.sbm-nav-back) .sbm-nav-crumb { cursor: pointer; }

@@ -1,4 +1,4 @@
-/* Interface — 1.39 : ambiances de scène, transitions et titre à l'arrivée.
+/* Interface — 1.41 : ambiances de scène, transitions et titre à l'arrivée.
  * Tout vit dans le réglage monde « fxStore » (aucune scène n'est modifiée) : { def, scenes: { id: rec }, folders: { id: rec } }
  *   rec = { mood, power, tr, title, txt } ; un champ absent se prend sur le dossier, puis le dossier parent, puis « def ».
  * L'image : fx/decor.js (dans la toile de Foundry) · la météo : fx/weather.js · le passage : fx/wipe.js · les listes : fx/moods.js */
@@ -16,7 +16,7 @@ const had = (k, d) => { try { return G(k) ?? d; } catch (e) { return d; } };   /
 const base = () => { const ms = Number(had('fadeMs', 1)) || 1; return { mood: 'aucune', power: '', tr: had('fadeOn', true) ? 'fondu' : 'aucune', speed: ms <= .6 ? 'rapide' : ms >= 1.6 ? 'lente' : 'normale', title: !!had('fadeName', false) }; };
 const norm = v => ({ def: { ...base(), ...(v?.def || {}) }, scenes: { ...(v?.scenes || {}) }, folders: { ...(v?.folders || {}) } });
 let _s = null; const store = () => (_s ??= norm(G('fxStore')));
-const save = mut => withLock(`set:${ID}.fxStore`, async () => { const s = norm(foundry.utils.deepClone(G('fxStore'))); mut(s); _s = s; await game.settings.set(ID, 'fxStore', s); });
+const save = mut => withLock(`set:${ID}.fxStore`, async () => { const s = norm(foundry.utils.deepClone(G('fxStore'))); mut(s); await game.settings.set(ID, 'fxStore', s); _s = null; });
 /** du plus proche au plus général : la scène, ses dossiers, le monde */
 function chain(doc, kind, skip = false) { const s = store(), out = []; if (kind === 'scene') { if (!skip) out.push([s.scenes[doc.id], doc.name]); skip = false; } let f = kind === 'world' ? null : kind === 'scene' ? doc.folder : doc; while (f) { if (!skip) out.push([s.folders[f.id], f.name]); skip = false; f = f.folder; } out.push([s.def, 'réglage général']); return out.filter(([r]) => r); }
 function resolve(doc, kind = 'scene', skip = false) { const C = chain(doc, kind, skip), pick = k => C.find(([r]) => r[k] !== undefined) || [{}, '']; const [m, mf] = pick('mood'), [t, tf] = pick('tr'), [a, af] = pick('title'); return { mood: m.mood, power: m.power || '', tr: WIPES[t.tr] ? t.tr : 'fondu', title: !!a.title, from: { mood: mf, tr: tf, title: af } }; }
@@ -33,7 +33,7 @@ function drop() { if (D) { D.destroy(); D = null; } }
 const effective = s => over && over.id === s.id ? over : resolve(s);
 function apply(now = false) {
   const s = globalThis.canvas?.ready ? canvas.scene : null, q = level(); layer(); const m = s && q >= 0 ? moodOf(effective(s)) : null; const before = JSON.stringify(cur && [cur.light, cur.look.light]); cur = m;
-  const bg = canvas?.primary?.background, tex = bg?.texture; if (q < 0) drop();
+  const bg = globalThis.canvas?.primary?.background, tex = bg?.texture; if (q < 0) drop();
   if (m && !D && tex?.valid && tex.width > 1) try { const R = canvas.dimensions.sceneRect; D = new Decor(canvas.app.renderer, tex, R, q); D.mesh.elevation = bg.elevation || 0; canvas.primary.addChild(D.mesh); canvas.primary.sortDirty = true; } catch (e) { console.error(`${ID} | ambiance`, e); D = null; }
   D?.set(m, now); if (W) { W.set(m?.fx || '', m ? m.look.fx / 100 * [.35, .7, 1.1][q] : 0); vig.style.opacity = m ? (m.look.vig / 100 * .85).toFixed(2) : 0; }
   if ((D || W?.on) && !ticking) { ticking = true; canvas.app.ticker.add(tick, null, PIXI.UPDATE_PRIORITY.HIGH); } if (JSON.stringify(m && [m.light, m.look.light]) !== before) Hooks.callAll('sbfxMood');
@@ -69,40 +69,203 @@ async function title(s, text = titleOf(s), tone = D?.info.tone) { document.getEl
 
 /* ── la fenêtre : la même pour une scène, un dossier ou le monde ── */
 export async function openFx(doc, kind = 'scene') {
+  if (!game.user.isGM) return;
   const s0 = store(), rec = foundry.utils.deepClone(kind === 'world' ? s0.def : (kind === 'scene' ? s0.scenes : s0.folders)[doc.id] || {}); const up = kind === 'world' ? null : resolve(doc, kind, true); const inFolder = f => { let x = f; while (x) { if (x.id === doc.id) return true; x = x.folder; } return false; };
   const model = kind === 'scene' ? doc : (kind === 'folder' && (inFolder(canvas?.scene?.folder) ? canvas.scene : game.scenes.find(s => s.background?.src && inFolder(s.folder)))) || canvas?.scene || game.scenes.find(s => s.background?.src); const live = kind === 'scene' && canvas?.scene?.id === doc.id;
-  const chip = (attr, val, name, sub, col, on) => `<button type="button" data-${attr}="${esc(val)}" class="${on ? 'on' : ''}" style="--a:${col.split(',')[0]};--b:${col.split(',')[1]}"><span>${esc(name)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>`; const nameOf = m => m === undefined || m === 'aucune' ? 'aucun effet' : NAMES.get(m) || 'aucun effet';
-  const draw = () => {
-    const seg = (attr, L, v) => `<div class="sbfx-seg">${L.map(([k, n]) => `<button type="button" data-${attr}="${k}" class="${k === v ? 'on' : ''}">${n}</button>`).join('')}</div>`; const T = rec.title === undefined ? 'h' : rec.title ? 'o' : 'n';
-    el.querySelector('.sbfx-side').innerHTML = `<div class="sbfx-f ${rec.mood === undefined || rec.mood === 'aucune' ? 'off' : ''}"><h4>Force</h4>${seg('power', [['soft', POWERS.soft], ['', POWERS['']], ['strong', POWERS.strong]], rec.power || '')}</div>
-      <h4>Transition en arrivant</h4><div class="sbfx-tiles tr">${up ? chip('tr', '*', 'Par défaut', WIPES[up.tr][0], '#1b2033,#2b3252', rec.tr === undefined) : ''}${Object.entries(WIPES).map(([k, w]) => chip('tr', k, w[0], '', w[3], rec.tr === k)).join('')}</div>${kind === 'world' ? `<h4>Vitesse</h4>${seg('speed', Object.entries(SPEEDS).map(([k, v]) => [k, v[0]]), rec.speed)}` : ''}
-      <h4>Titre à l'arrivée</h4>${seg('title', [...(up ? [['h', `Par défaut (${up.title ? 'oui' : 'non'})`]] : []), ['o', 'Oui'], ['n', 'Non']], T)}${kind === 'scene' ? `<input type="text" name="txt" value="${esc(rec.txt || '')}" placeholder="${esc(cleanName(doc))}" autocomplete="off">` : ''}`;
-    el.querySelector('.sbfx-list').innerHTML = `<div class="sbfx-tiles">${up ? chip('mood', '*', 'Par défaut', nameOf(up.mood), '#1b2033,#2b3252', rec.mood === undefined) : ''}${chip('mood', 'aucune', 'Aucun effet', '', '#14161f,#262a3a', rec.mood === 'aucune')}</div>${MOODS.map(([g, L]) => `<h4>${g}</h4><div class="sbfx-tiles">${L.map(m => chip('mood', m[0], m[1], '', m[5], rec.mood === m[0])).join('')}</div>`).join('')}`;
+  // Un seul formulaire et un seul aperçu par fenêtre. Changer de choix ne recrée pas les boutons.
+  const isScene = kind === 'scene', general = kind === 'world';
+  const scope = general ? 'Monde' : isScene ? 'Scène' : 'Dossier';
+  const nameOf = key => NAMES.get(key) || 'Aucun effet';
+  const picked = key => rec[key] ?? up?.[key];
+  const trKey = () => WIPES[picked('tr')] ? picked('tr') : 'fondu';
+  const speed = () => SPEEDS[general ? rec.speed : s0.def.speed] || SPEEDS.normale;
+  const label = () => picked('title') ? (isScene && rec.txt || (model ? cleanName(model) : 'Nom de la scène')) : '';
+  const menu = [
+    ['mood', 'fa-cloud-sun', 'Ambiance'],
+    ['tr', 'fa-film', 'Transition'],
+    ['title', 'fa-heading', 'Nom affiché']
+  ];
+  const btn = (key, value, text, colors) => {
+    const [a, b] = colors?.split(',') ?? [];
+    const dot = a ? `<span aria-hidden="true" style="--a:${a};--b:${b}"></span>` : '';
+    return `<button type="button" data-${key}="${esc(value)}">${dot}${esc(text)}</button>`;
+  };
+  const inherit = (key, text) => up ? `<button type="button" class="sbfx-inherit" data-${key}="*">
+    <i class="fa-solid fa-arrow-turn-up"></i>Hériter · ${esc(up.from[key])} · ${esc(text)}</button>` : '';
+  const grid = (key, list) => `<div class="sbfx-tiles">${list.map(([k, text, colors]) => btn(key, k, text, colors)).join('')}</div>`;
+  const content = `<div class="sbm-panel sbfx-dlg">
+    <div class="sbfx-l">
+      <div class="sbfx-scope"><strong>${scope}</strong> ${esc(doc?.name ?? 'Réglages par défaut')}</div>
+      <div class="sbfx-view"></div>
+      <div class="sbfx-menu" role="group" aria-label="Réglages de scène">${menu.map(([k, icon, text]) =>
+        `<button type="button" data-page="${k}"><i class="fa-solid ${icon}"></i>${text}<span></span><i class="fa-solid fa-angle-right"></i></button>`).join('')}</div>
+      <button type="button" class="sbfx-replay" disabled><i class="fa-solid fa-play"></i> Rejouer l’arrivée</button>
+      <p>${general ? 'Chaque dossier ou scène peut remplacer ces choix.' : isScene ? 'Les choix hérités suivent le dossier, puis le monde.' : 'Ces choix se transmettent aux sous-dossiers et aux scènes sans réglage propre.'}</p>
+    </div>
+    <div class="sbfx-list">
+      <section data-pane="mood">
+        <h3>Ambiance</h3><p>Lumière et météo pendant la scène.</p>
+        ${inherit('mood', nameOf(up?.mood))}
+        <div class="sbfx-power"><h4>Intensité</h4>${grid('power', Object.entries(POWERS))}</div>
+        <div class="sbfx-plain">${btn('mood', 'aucune', 'Aucun effet')}</div>
+        ${MOODS.map(([g, list]) => `<h4>${esc(g)}</h4>${grid('mood', list.map(m => [m[0], m[1], m[5]]))}`).join('')}
+      </section>
+      <section data-pane="tr" hidden>
+        <h3>Transition</h3><p>Effet joué à l’entrée dans la scène.</p>
+        ${inherit('tr', WIPES[up?.tr]?.[0])}
+        ${grid('tr', Object.entries(WIPES).map(([k, v]) => [k, v[0], v[3]]))}
+        <h4>Vitesse du monde</h4>
+        ${general ? grid('speed', Object.entries(SPEEDS).map(([k, v]) => [k, v[0]])) : `<p>${speed()[0]} · Modifiable dans les réglages généraux.</p>`}
+        <p class="sbfx-info">${had('fadeGm', true) ? 'Le MJ voit aussi les transitions.' : 'Les transitions sont désactivées pour le MJ dans les paramètres du module.'} Le nom peut apparaître même sans transition.</p>
+      </section>
+      <section data-pane="title" hidden>
+        <h3>Nom affiché</h3><p>Afficher le nom de la scène à l’arrivée sur les écrans du MJ et des joueurs.</p>
+        ${inherit('title', up?.title ? 'Affiché' : 'Masqué')}
+        ${grid('title', [['o', 'Afficher'], ['n', 'Masquer']])}
+        ${isScene ? `<label class="sbfx-name">Titre personnalisé
+          <input type="text" name="txt" value="${esc(rec.txt || '')}" placeholder="${esc(cleanName(doc))}" autocomplete="off"></label>
+          <p>Laisse ce champ vide pour utiliser le nom de navigation ou, à défaut, le nom de la scène.</p>` :
+          '<p>Chaque scène peut avoir un titre personnalisé. Sinon son nom de navigation est utilisé, puis son nom réel.</p>'}
+        <div class="sbfx-info"><b>À l’écran</b><div class="sbfx-title-sample"></div></div>
+      </section>
+    </div>
+    ${G('fxQuality') === 'off' ? '<p class="sbfx-alert">Les effets sont éteints sur cet écran. Tu peux les réactiver dans les paramètres du module.</p>' : ''}
+  </div>`;
+  let page = 'mood';
+  const update = () => {
+    const values = { mood: nameOf(picked('mood')), tr: WIPES[trKey()][0], title: picked('title') ? 'Affiché' : 'Masqué' };
+    for (const [k] of menu) {
+      const nav = el.querySelector(`[data-page="${k}"]`);
+      nav.setAttribute('aria-pressed', String(page === k));
+      nav.querySelector('span').textContent = values[k];
+      el.querySelector(`[data-pane="${k}"]`).hidden = page !== k;
+    }
+    const choices = { mood: rec.mood ?? '*', power: rec.power || '', tr: rec.tr ?? '*', speed: rec.speed, title: rec.title === undefined ? '*' : rec.title ? 'o' : 'n' };
+    for (const [key, val] of Object.entries(choices)) {
+      for (const b of el.querySelectorAll(`button[data-${key}]`)) {
+        const on = b.dataset[key] === val;
+        if (b.getAttribute('aria-pressed') !== String(on)) b.setAttribute('aria-pressed', String(on));
+      }
+    }
+    el.querySelector('.sbfx-power').hidden = !moodOf(rec);
+    el.querySelector('.sbfx-replay').disabled = !P || (trKey() === 'aucune' && !picked('title'));
+    const input = el.querySelector('[name="txt"]');
+    if (input) input.disabled = !picked('title');
+    updateTitle();
+  };
+  const updateTitle = () => {
+    el.querySelector('.sbfx-title-sample').textContent = label() || 'Aucun nom affiché';
+    const b = el.querySelector('.sbfx-view b');
+    b.textContent = label();
+    b.hidden = page !== 'title' || !label();
   };
   let el, P = null, timer = null, Wv = null, gone = false; const eff = () => rec.mood === undefined ? up : rec; const push = () => { const m = moodOf(eff()); P?.d.set(m); Wv?.set(m?.fx || '', m ? m.look.fx / 100 * .8 : 0); if (P) P.vig.style.opacity = m ? m.look.vig / 100 * .85 : 0; if (live) { over = { id: doc.id, mood: eff().mood, power: eff().power }; apply(); } };
   const preview = async () => {
     const host = el.querySelector('.sbfx-view'); if (!model || !canvas?.app?.renderer) { host.classList.add('none'); return; } const src = model.background?.src || '', vid = /\.(webm|mp4|m4v|ogv)(\?|$)/i.test(src); let tex = null; try { tex = await foundry.canvas.loadTexture(vid ? model.thumb : src || model.thumb); } catch (e) { /* image introuvable */ } if (gone) return; if (!tex?.valid) { host.classList.add('none'); return; }
-    const w = Math.min(460, 270 * tex.width / tex.height), h = w * tex.height / tex.width, r = canvas.app.renderer; const d = new Decor(r, tex, { x: 0, y: 0, width: w, height: h }, 2), rt = PIXI.RenderTexture.create({ width: Math.round(w), height: Math.round(h) }); const [a, b] = host.querySelectorAll('canvas'); a.width = b.width = Math.round(w); a.height = b.height = Math.round(h); host.style.width = `${Math.round(w)}px`; host.style.height = `${Math.round(h)}px`;
-    P = { d, vig: host.querySelector('i') }; Wv = new Weather(b); const x = a.getContext('2d'); push(); d.look = { ...d.to }; d.i = [0, d.want]; let last = performance.now(); timer = setInterval(() => { if (!host.isConnected) return end(); const n = performance.now(), dt = Math.min(.12, (n - last) / 1000); last = n; try { d.tick(dt, n / 1000); r.render(d.mesh, { renderTexture: rt, clear: true }); x.clearRect(0, 0, a.width, a.height); x.drawImage(r.extract.canvas(rt), 0, 0); Wv.draw(dt, n / 1000); } catch (e) { console.warn(`${ID} | aperçu`, e); end(); } }, 50); P.end = () => { d.destroy(); rt.destroy(true); };
+    const w = Math.min(460, 270 * tex.width / tex.height), h = w * tex.height / tex.width, r = canvas.app.renderer; const d = new Decor(r, tex, { x: 0, y: 0, width: w, height: h }, 2), rt = PIXI.RenderTexture.create({ width: Math.round(w), height: Math.round(h) }); const [a, b] = host.querySelectorAll('canvas'); a.width = b.width = Math.round(w); a.height = b.height = Math.round(h); host.style.width = `${Math.round(w)}px`; host.style.aspectRatio = `${a.width} / ${a.height}`;
+    P = { d, vig: host.querySelector('i') }; Wv = new Weather(b); const x = a.getContext('2d'); update(); push(); d.look = { ...d.to }; d.i = [0, d.want]; let last = performance.now(); timer = setInterval(() => { if (!host.isConnected) return end(); if (document.hidden) return; const n = performance.now(), dt = Math.min(.12, (n - last) / 1000); last = n; try { d.tick(dt, n / 1000); r.render(d.mesh, { renderTexture: rt, clear: true }); x.clearRect(0, 0, a.width, a.height); x.drawImage(r.extract.canvas(rt), 0, 0); Wv.draw(dt, n / 1000); } catch (e) { console.warn(`${ID} | aperçu`, e); end(); } }, 67); P.end = () => { d.destroy(); rt.destroy(true); };
   };
-  let demo = null, dc = null; const play = async key => { const w = WIPES[key]; const a = el.querySelector('.sbfx-view canvas'); if (!w?.[1] || !P || !a) return; const o = game.scenes.find(s => s.id !== model.id && s.thumb && s.id === canvas?.scene?.id) || game.scenes.find(s => s.id !== model.id && s.thumb); const c = document.createElement('canvas'); c.width = a.width; c.height = a.height; const x = c.getContext('2d'); x.fillStyle = '#1a2036'; x.fillRect(0, 0, c.width, c.height); if (o) try { const i = new Image(); i.crossOrigin = 'anonymous'; i.src = foundry.utils.getRoute?.(o.thumb) ?? o.thumb; await i.decode(); const k = Math.max(c.width / i.width, c.height / i.height); x.drawImage(i, (c.width - i.width * k) / 2, (c.height - i.height * k) / 2, i.width * k, i.height * k); } catch (e) { /* sans vignette : fond uni */ } if (gone) return; try { if (!demo) { dc = document.createElement('canvas'); dc.className = 'dm'; el.querySelector('.sbfx-view').append(dc); demo = new Wipe(dc); } demo.start(c, w[1], rgbOf(P.d.info.tone)); demo.open((SPEEDS[kind === 'world' ? rec.speed : s0.def.speed] || SPEEDS.normale)[1], w[2] + .25); } catch (e) { console.warn(`${ID} | aperçu de transition`, e); } };
-  const end = () => { if (gone) return; gone = true; clearInterval(timer); P?.end?.(); P = null; if (demo) { demo.live = false; demo.g.getExtension('WEBGL_lose_context')?.loseContext(); demo = null; } if (over) { over = null; } };
-  const res = await foundry.applications.api.DialogV2.wait({
-    window: { title: kind === 'world' ? 'Ambiance et transitions · réglage général' : `Ambiance et transition · ${doc.name}`, icon: 'fa-solid fa-wand-magic-sparkles' }, classes: ['sbm-dialog', 'sbfx-dialog'], position: { width: 900 }, rejectClose: false,
-    content: `<div class="sbm-panel sbfx-dlg"><div class="sbfx-l"><div class="sbfx-view"></div><div class="sbfx-side"></div></div><div class="sbfx-list"></div></div>`,
-    buttons: [{ action: 'save', label: 'Enregistrer', icon: 'fa-solid fa-check', default: true, callback: () => 'save' }, { action: 'cancel', label: 'Annuler', icon: 'fa-solid fa-xmark' }],
-    render: (ev, dlg) => { el = (dlg instanceof HTMLElement ? dlg : dlg.element).querySelector('.sbfx-dlg'); el.querySelector('.sbfx-view').innerHTML = '<canvas></canvas><canvas></canvas><i></i>'; /* Foundry retire les toiles du contenu des fenêtres */ draw(); preview();
-      el.addEventListener('input', e => { if (e.target.name === 'txt') { rec.txt = e.target.value.trim(); if (!rec.txt) delete rec.txt; } }); el.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.name === 'txt') { e.preventDefault(); e.stopPropagation(); } });
-      el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); e.stopPropagation(); const d = b.dataset; let p = null; if ('mood' in d) { if (d.mood === '*') { delete rec.mood; delete rec.power; } else rec.mood = d.mood; } else if ('power' in d) rec.power = d.power; else if ('tr' in d) { if (d.tr === '*') delete rec.tr; else rec.tr = d.tr; p = rec.tr ?? up?.tr; } else if ('speed' in d) { rec.speed = d.speed; p = rec.tr; } else if ('title' in d) { if (d.title === 'h') delete rec.title; else rec.title = d.title === 'o'; } else return; const y = el.querySelector('.sbfx-list').scrollTop; draw(); el.querySelector('.sbfx-list').scrollTop = y; push(); if (p) play(p); }); }
-  }); end(); if (res === 'save') await save(s => { if (kind === 'world') s.def = rec; else { const o = kind === 'scene' ? s.scenes : s.folders; if (Object.keys(rec).length) o[doc.id] = rec; else delete o[doc.id]; } }); apply();
+  let demo = null, dc = null; const play = async (key, turn) => { const w = WIPES[key]; const a = el.querySelector('.sbfx-view canvas'); if (!w?.[1] || !P || !a) return; const o = game.scenes.find(s => s.id !== model.id && s.thumb && s.id === canvas?.scene?.id) || game.scenes.find(s => s.id !== model.id && s.thumb); const c = document.createElement('canvas'); c.width = a.width; c.height = a.height; const x = c.getContext('2d'); x.fillStyle = '#1a2036'; x.fillRect(0, 0, c.width, c.height); if (o) try { const i = new Image(); i.crossOrigin = 'anonymous'; i.src = foundry.utils.getRoute?.(o.thumb) ?? o.thumb; await i.decode(); const k = Math.max(c.width / i.width, c.height / i.height); x.drawImage(i, (c.width - i.width * k) / 2, (c.height - i.height * k) / 2, i.width * k, i.height * k); } catch (e) { /* sans vignette : fond uni */ } if (gone || turn !== turnPreview || !P) return; try { if (!demo) { dc = document.createElement('canvas'); dc.className = 'dm'; el.querySelector('.sbfx-view').append(dc); demo = new Wipe(dc); } if (demo.start(c, w[1], rgbOf(P.d.info.tone))) demo.open(speed()[1], w[2] + .25); } catch (e) { console.warn(`${ID} | aperçu de transition`, e); } };
+  let turnPreview = 0, titleTimer;
+  function replay() {
+    const turn = ++turnPreview;
+    clearTimeout(titleTimer);
+    const b = el.querySelector('.sbfx-view b');
+    b.hidden = true;
+    demo?.stop();
+    play(trKey(), turn);
+    if (!label()) return;
+    titleTimer = setTimeout(() => {
+      if (gone || turn !== turnPreview) return;
+      b.textContent = label(); b.hidden = !label();
+      titleTimer = setTimeout(() => { if (!gone && page !== 'title') b.hidden = true; }, 5400);
+    }, trKey() === 'aucune' ? 200 : 900);
+  }
+  const end = () => {
+    if (gone) return;
+    gone = true;
+    clearTimeout(titleTimer);
+    clearInterval(timer);
+    P?.end?.(); P = null;
+    if (demo) {
+      demo.stop();
+      demo.g.getExtension('WEBGL_lose_context')?.loseContext();
+      demo = null;
+    }
+    if (live && over?.id === doc.id) over = null;
+  };
+  const bind = (ev, dlg) => {
+    el = (dlg instanceof HTMLElement ? dlg : dlg.element).querySelector('.sbfx-dlg');
+    el.querySelector('.sbfx-view').innerHTML = '<canvas></canvas><canvas></canvas><i></i><b hidden></b><small>Aperçu indisponible</small>';
+    update();
+    preview().catch(err => {
+      console.warn(`${ID} | aperçu`, err);
+      el.querySelector('.sbfx-view').classList.add('none');
+    });
+    el.addEventListener('input', e => {
+      if (e.target.name !== 'txt') return;
+      rec.txt = e.target.value.trim();
+      if (!rec.txt) delete rec.txt;
+      updateTitle();
+    });
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && e.target.name === 'txt') { e.preventDefault(); e.stopPropagation(); }
+    });
+    el.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      e.preventDefault(); e.stopPropagation();
+      if (b.matches('.sbfx-replay')) return replay();
+      const d = b.dataset;
+      if (d.page) {
+        if (d.page === page) return;
+        page = d.page;
+        el.querySelector('.sbfx-list').scrollTop = 0;
+      } else if ('mood' in d) {
+        if (d.mood === '*') { delete rec.mood; delete rec.power; }
+        else rec.mood = d.mood;
+      } else if ('power' in d) rec.power = d.power;
+      else if ('tr' in d) {
+        if (d.tr === '*') delete rec.tr;
+        else rec.tr = d.tr;
+      } else if ('speed' in d) rec.speed = d.speed;
+      else if ('title' in d) {
+        if (d.title === '*') delete rec.title;
+        else rec.title = d.title === 'o';
+      } else return;
+      update();
+      if ('mood' in d || 'power' in d) push();
+      if ('tr' in d || 'speed' in d) replay();
+    });
+  };
+  let res;
+  try {
+    res = await foundry.applications.api.DialogV2.wait({
+      window: { title: 'Ambiance et transition', icon: 'fa-solid fa-wand-magic-sparkles' },
+      classes: ['sbm-dialog', 'sbfx-dialog'], position: { width: 864 }, rejectClose: false, content,
+      buttons: [
+        { action: 'save', label: 'Enregistrer', icon: 'fa-solid fa-check', default: true, callback: () => 'save' },
+        { action: 'cancel', label: 'Annuler', icon: 'fa-solid fa-xmark' }
+      ], render: bind
+    });
+    end();
+    if (res === 'save') await save(s => {
+      if (general) s.def = rec;
+      else {
+        const records = isScene ? s.scenes : s.folders;
+        if (Object.keys(rec).length) records[doc.id] = rec;
+        else delete records[doc.id];
+      }
+    });
+  } finally { end(); if (live || res === 'save') apply(); }
 }
 
 /* ── branchements ── */
 Hooks.once('init', () => {
   const reg = (k, o) => game.settings.register(ID, k, o);
   reg('fxStore', { scope: 'world', config: false, type: Object, default: {}, onChange: () => { _s = null; apply(); } });
-  reg('fxQuality', { name: 'Scènes : effets et transitions', hint: 'Pour cet écran seulement. Automatique : tout, puis moins si l\'image ralentit.', scope: 'client', config: true, type: String, choices: { auto: 'Automatique', full: 'Complets', mid: 'Moyens', light: 'Légers', off: 'Éteints' }, default: 'auto', onChange: () => { eased = 2; slow = 0; drop(); apply(true); } });
-  game.settings.registerMenu(ID, 'fxConfig', { name: 'Scènes : ambiance et transitions', label: 'Réglage général…', hint: 'L\'ambiance, la transition, sa vitesse et le titre de toutes les scènes qui n\'ont pas leur propre choix.', icon: 'fa-solid fa-wand-magic-sparkles', restricted: true, type: class extends foundry.applications.api.ApplicationV2 { static DEFAULT_OPTIONS = { id: 'sbfx-menu-shim' }; async render() { await openFx(null, 'world'); return this; } async _renderHTML() { return ''; } _replaceHTML() {} } });
+  reg('fxQuality', { name: 'Scènes · Qualité des effets sur cet écran', hint: 'Le mode automatique réduit les effets en cas de ralentissement. Le mode éteint masque aussi les transitions et les titres sur cet écran.', scope: 'client', config: true, type: String, choices: { auto: 'Automatique', full: 'Complets', mid: 'Moyens', light: 'Légers', off: 'Éteints' }, default: 'auto', onChange: () => { eased = 2; slow = 0; drop(); apply(true); } });
+  game.settings.registerMenu(ID, 'fxConfig', { name: 'Scènes · Ambiance et transition', label: 'Réglages du monde…', hint: 'Définis la lumière, le fondu, la vitesse et le nom affiché. Un clic droit sur une scène ou un dossier permet de les personnaliser.', icon: 'fa-solid fa-wand-magic-sparkles', restricted: true, type: class extends foundry.applications.api.ApplicationV2 { static DEFAULT_OPTIONS = { id: 'sbfx-menu-shim' }; async render() { await openFx(null, 'world'); return this; } async _renderHTML() { return ''; } _replaceHTML() {} } });
 });
 /* on charge d'abord la nouvelle scène, l'ancienne restant vivante ; la photo est prise juste avant le changement */
 let turn = 0;
@@ -115,9 +278,9 @@ Hooks.on('canvasReady', () => { const s = canvas.scene; drop(); cur = null; appl
 Hooks.on('updateScene', (s, ch) => { if (s.id === globalThis.canvas?.scene?.id && 'folder' in ch) apply(); });
 const entry = (get, kind) => ({ name: 'Ambiance et transition…', icon: '<i class="fa-solid fa-wand-magic-sparkles"></i>', condition: () => game.user.isGM, callback: t => { const d = get(elOf(t)); if (d) openFx(d, kind); } });
 Hooks.on('getSceneContextOptions', (app, opts) => { if (!opts.some(o => o.name === 'Ambiance et transition…')) opts.push(entry(t => game.scenes.get(t?.closest('[data-entry-id]')?.dataset.entryId ?? t?.closest('[data-scene-id]')?.dataset.sceneId), 'scene')); });
-Hooks.on('getFolderContextOptions', (app, opts) => { if ((app?.documentName ?? app?.collection?.documentName) !== 'Scene') return; opts.push(entry(t => game.folders.get(t?.closest('[data-folder-id]')?.dataset.folderId), 'folder')); });
+Hooks.on('getFolderContextOptions', (app, opts) => { if ((app?.documentName ?? app?.constructor?.documentName ?? app?.collection?.documentName) !== 'Scene' || opts.some(o => o.name === 'Ambiance et transition…')) return; opts.push(entry(t => game.folders.get(t?.closest('[data-folder-id]')?.dataset.folderId), 'folder')); });
 Hooks.on('renderSceneConfig', (app, html) => { try {
   if (!game.user.isGM) return; const root = elOf(html) ?? app.element, s = app.document; if (!root || !s?.id || root.querySelector('.sbfx-row')) return; const anchor = root.querySelector('.sbs-fillrow') || root.querySelector('[name="background.src"]')?.closest('.form-group'); if (!anchor) return;
-  const say = () => { const r = resolve(s); return `${r.mood === 'aucune' ? 'Aucun effet' : NAMES.get(r.mood)} · ${WIPES[r.tr][0]}`; }; const row = document.createElement('div'); row.className = 'form-group sbs-fillrow sbfx-row'; row.innerHTML = '<label>Ambiance et transition</label><div class="form-fields"><button type="button" class="sbs-fillbtn"><i class="fa-solid fa-wand-magic-sparkles"></i> Régler…</button><span class="sbs-fillstate"></span></div>'; const st = row.querySelector('.sbs-fillstate'); st.textContent = say();
+  const say = () => { const r = resolve(s); return `${r.mood === 'aucune' ? 'Aucun effet' : NAMES.get(r.mood)} · ${WIPES[r.tr][0]} · Nom ${r.title ? 'affiché' : 'masqué'}`; }; const row = document.createElement('div'); row.className = 'form-group sbs-fillrow sbfx-row'; row.innerHTML = '<label>Ambiance et transition</label><div class="form-fields"><button type="button" class="sbs-fillbtn"><i class="fa-solid fa-wand-magic-sparkles"></i> Régler…</button><span class="sbs-fillstate"></span></div>'; const st = row.querySelector('.sbs-fillstate'); st.textContent = say();
   row.querySelector('button').addEventListener('click', async ev => { ev.preventDefault(); await openFx(s); if (st.isConnected) st.textContent = say(); }); anchor.after(row);
 } catch (e) { console.error(`${ID} | paramètres de scène`, e); } });

@@ -2,16 +2,11 @@
  * 1. réduites une fois pour toutes (1.16.1) : l'image d'origine (souvent plusieurs Mo) est ramenée à une vignette
  *    (720 px pour les fonds de cartes, 256 px pour les vignettes des entrées), gardée en mémoire (URL blob)
  *    et dans le cache du navigateur (Cache Storage) → plus de relecture ni de décodage de l'image géante ;
- * 2. préparées à l'avance (1.16.2) : pendant les temps morts, toutes les images des onglets sont préparées, y compris
- *    celles des dossiers fermés → quand on ouvre un dossier, ses images sont déjà là (avant : elles ne se chargeaient
- *    qu'après le clic, à cause du chargement différé de Foundry). */
+ * 2. calculées pour les éléments visibles ou proches de l’écran, par lots de quatre. */
 const CACHE = "sidebar-manhwa-vignettes-v1", BG_W = 720, IMG_W = 256;
 const READY = new Map();   /* clé (url|largeur) → url à afficher (blob de la vignette, ou l'originale si on ne peut pas réduire) */
-const PENDING = new Map(); /* clé → promesse */
-const KEEP = [];           /* vignettes de fond décodées gardées en mémoire (petites) pour un affichage instantané */
+const PENDING = new Map(); /* clé → demande en attente */
 const K = (u, w) => `${w}|${u}`;
-let IO = null;
-const io = () => IO ||= new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { show(e.target); IO.unobserve(e.target); } }, { rootMargin: "250px 0px" });
 const cssUrl = u => `url("${String(u).replace(/["\\]/g, "\\$&")}")`;
 const keyOf = (u, w) => { try { const x = new URL(u, location.href); x.searchParams.set("sbm-vignette", String(w)); return x.href; } catch (e) { return null; } };
 
@@ -31,45 +26,115 @@ async function makeThumb(url, W) {
   if (cache && key) { try { await cache.put(key, new Response(blob, { headers: { "content-type": "image/webp" } })); } catch (e) { console.debug("sidebar-manhwa", e); } }
   return URL.createObjectURL(blob);
 }
-function thumb(url, W = BG_W) { const k = K(url, W);
-  if (READY.has(k)) return Promise.resolve(READY.get(k));
-  if (!PENDING.has(k)) PENDING.set(k, makeThumb(url, W).catch(() => url).then(t => { READY.set(k, t); PENDING.delete(k); if (t !== url && W === BG_W) { const i = new Image(); i.src = t; KEEP.push(i); } return t; }));
-  return PENDING.get(k);
+/* Une demande par source et taille. Les éléments qui la partagent reçoivent
+ * directement le résultat, y compris si un autre onglet les a créés entre-temps. */
+const IMG_SEL = 'img.thumbnail, img.sbj-thumb, img.journal-thumbnail';
+const TARGETS = '[data-lzu], ' + IMG_SEL;
+const Q = new Set();
+let running = 0;
+const srcOf = img => img.dataset.sbmo || img.getAttribute('src') || '';
+function assign(el, url, v, t) {
+  if (v) {
+    if (el.dataset.lzu !== url || el.dataset.lzv !== v) return;
+    delete el.dataset.lzv;
+    delete el.dataset.lzu;
+    el.style.setProperty(v, cssUrl(t));
+  } else if (t !== url && srcOf(el) === url) {
+    el.dataset.sbmo = url;
+    el.decoding = 'async';
+    if (el.getAttribute('src') !== t) el.src = t;
+  }
 }
-
-/* ── fonds des cartes (variables CSS) ── */
-function apply(el, v, u) { const t = READY.get(K(u, BG_W)); if (t) { el.style.setProperty(v, cssUrl(t)); return true; } return false; }
-function show(el) { const v = el.dataset.lzv, u = el.dataset.lzu; if (!v || !u) return; el.removeAttribute("data-lzv"); el.removeAttribute("data-lzu");
-  if (apply(el, v, u)) return; el.dataset.lzw = u; thumb(u).then(() => { if (el.dataset.lzw === u) { el.removeAttribute("data-lzw"); apply(el, v, u); } }); }
-/** attributs à mettre sur un élément construit en HTML */
+function pump() {
+  while (running < 4 && Q.size) {
+    const job = Q.values().next().value;
+    Q.delete(job);
+    const { k, url, width, elements } = job;
+    if (PENDING.get(k) !== job) continue;
+    if (![...elements.keys()].some(el => el.isConnected)) {
+      PENDING.delete(k);
+      continue;
+    }
+    running++;
+    makeThumb(url, width).catch(() => url).then(t => {
+      if (PENDING.get(k) !== job) {
+        if (t !== url) URL.revokeObjectURL(t);
+        return;
+      }
+      PENDING.delete(k);
+      READY.set(k, t);
+      for (const [el, v] of elements) if (el.isConnected) assign(el, url, v, t);
+    }).finally(() => { running--; pump(); });
+  }
+}
+function show(el) {
+  const v = el.dataset.lzv;
+  const url = v ? el.dataset.lzu : srcOf(el);
+  if (!url || (!v && el.dataset.sbmo)) return;
+  const width = v ? BG_W : IMG_W;
+  const k = K(url, width);
+  if (READY.has(k)) return assign(el, url, v, READY.get(k));
+  if (!PENDING.has(k)) {
+    const job = { k, url, width, elements: new Map() };
+    PENDING.set(k, job);
+    Q.add(job);
+  }
+  PENDING.get(k).elements.set(el, v);
+  pump();
+}
+let observer;
+const watched = new WeakSet();
+function unwatch(el) {
+  if (!watched.delete(el)) return;
+  observer.unobserve(el);
+}
+function watch(el) {
+  if (!globalThis.IntersectionObserver) return show(el);
+  if (watched.has(el)) return;
+  observer ??= new IntersectionObserver(entries => {
+    for (const e of entries) if (e.isIntersecting && watched.has(e.target)) {
+      unwatch(e.target);
+      if (e.target.isConnected) show(e.target);
+    }
+  }, { rootMargin: '250px 0px' });
+  watched.add(el);
+  observer.observe(el);
+}
+function prepare(el) {
+  if (el.dataset.lzu) {
+    if (READY.has(K(el.dataset.lzu, BG_W))) { unwatch(el); show(el); }
+    else watch(el);
+    return;
+  }
+  const u = srcOf(el);
+  if (!u || el.dataset.sbmo || /^(data|blob):/.test(u)) return;
+  if (READY.has(K(u, IMG_W))) { unwatch(el); show(el); return; }
+  el.loading = 'lazy';
+  el.decoding = 'async';
+  if (!/\/base64data\/|\/thumbs?\//i.test(u)) watch(el);
+}
 export const lzAttr = (varName, url) => url ? ` data-lzv="${varName}" data-lzu="${String(url).replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"` : "";
-/** pour un élément déjà dans la page */
-export function lzSet(el, varName, url) { if (!el) return; el.removeAttribute("data-lzw");
-  if (!url) { el.style.removeProperty(varName); el.removeAttribute("data-lzv"); el.removeAttribute("data-lzu"); return; }
-  if (apply(el, varName, url)) { el.removeAttribute("data-lzv"); el.removeAttribute("data-lzu"); return; }
-  el.dataset.lzv = varName; el.dataset.lzu = url; io().observe(el); queue(() => thumb(url).then(() => { if (el.dataset.lzu === url) show(el); })); }
-/** cherche les éléments en attente dans un bloc */
-export function lazyScan(root) { if (!root?.querySelectorAll) return; const l = root.matches?.("[data-lzu]") ? [root, ...root.querySelectorAll("[data-lzu]")] : root.querySelectorAll("[data-lzu]");
-  for (const el of l) { const u = el.dataset.lzu; if (READY.has(K(u, BG_W))) show(el); else { io().observe(el); queue(() => thumb(u).then(() => { if (el.dataset.lzu === u) show(el); })); } } }
-
-/* ── vignettes des entrées (img) : remplacées par leur version réduite, préparées même dans les dossiers fermés ── */
-const IMG_SEL = "img.thumbnail, img.sbj-thumb, img.journal-thumbnail";
-function srcOf(img) { return img.dataset.sbmo || img.getAttribute("src") || ""; }
-function swap(img, u, t) { if (srcOf(img) !== u) return; img.loading = "eager"; if (t && t !== u) { img.dataset.sbmo = u; img.decoding = "sync"; if (img.getAttribute("src") !== t) img.src = t; } }   /* chargée tout de suite, même dans un dossier fermé ; petite vignette peinte dès la 1re image */
-function warmImgs(root) { if (!root?.querySelectorAll) return; const list = root.matches?.(IMG_SEL) ? [root] : root.querySelectorAll(IMG_SEL);
-  for (const img of list) { const u = srcOf(img); if (!u || /^(data|blob):/.test(u)) continue; const k = K(u, IMG_W);
-    if (READY.has(k)) { swap(img, u, READY.get(k)); continue; }
-    if (/\/base64data\/|\/thumbs?\//i.test(u)) { img.loading = "eager"; continue; }   /* miniatures de scène générées par Foundry : déjà petites */
-    queue(() => thumb(u, IMG_W).then(t => { swap(img, u, t); for (const o of document.querySelectorAll(IMG_SEL)) if (o !== img && srcOf(o) === u) swap(o, u, t); }), img.offsetParent ? 0 : 1); } }
-/** prépare toutes les images d'un bloc (fonds + vignettes) */
-export function prewarm(root) { lazyScan(root); warmImgs(root); }
-
-/* ── file d'attente : 6 à la fois, les images visibles d'abord, le reste pendant les temps morts ── */
-const Q = [[], []]; let running = 0;
-function queue(job, pri = 1) { Q[pri].push(job); pump(); }
-function pump() { while (running < 6) { const job = Q[0].shift() || Q[1].shift(); if (!job) return; running++;
-  const go = () => Promise.resolve().then(job).catch(() => {}).finally(() => { running--; pump(); });
-  if (Q[0].length) go(); else setTimeout(go, 0); } }
+export function lzSet(el, varName, url) {
+  if (!el) return;
+  if (!url) {
+    unwatch(el);
+    el.style.removeProperty(varName);
+    delete el.dataset.lzv;
+    delete el.dataset.lzu;
+    return;
+  }
+  if (el.dataset.lzu === url && el.dataset.lzv === varName && watched.has(el)) return;
+  el.dataset.lzv = varName;
+  el.dataset.lzu = url;
+  prepare(el);
+}
+function scan(root, selector, fn) {
+  if (!root?.querySelectorAll) return;
+  if (root.matches?.(selector)) fn(root);
+  for (const el of root.querySelectorAll(selector)) fn(el);
+}
+export function lazyScan(root) { scan(root, '[data-lzu]', prepare); }
+export function prewarm(root) { scan(root, TARGETS, prepare); }
 
 /** oublie la vignette d'UNE image (1.19.1) : quand une image est remplacée sous le même chemin (ré-upload), la vignette en cache serait l'ancienne */
 const BUSTED = new Map();
@@ -81,9 +146,23 @@ export async function forgetThumb(url) { if (!url) return; BUSTED.set(url, Date.
   const b = bust(url);
   for (const img of document.querySelectorAll(IMG_SEL)) if (srcOf(img) === url) { delete img.dataset.sbmo; img.src = b; } }
 /** vide les vignettes (après changement d'une image, par exemple) */
-export async function clearThumbs() { READY.clear(); try { await caches.delete(CACHE); } catch (e) { console.debug("sidebar-manhwa", e); } }
-/* tout ce qui apparaît dans la barre latérale est pris en charge automatiquement */
-Hooks.once("ready", () => { const sb = document.getElementById("sidebar") || document.body; prewarm(sb);
-  /* liste des playlists : ses fonds passent déjà par lzSet → on ne la reparcourt pas à chaque lecture (la vue filtrée .sbm-view reste prise en charge) */
-  const skip = n => { const pl = ui.playlists?.element; return pl instanceof HTMLElement && pl.contains(n) && !n.closest(".sbm-view"); };
-  new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1 && !skip(n) && (n.dataset?.lzu || n.matches?.(IMG_SEL) || n.querySelector?.(`[data-lzu], ${IMG_SEL}`))) prewarm(n); }).observe(sb, { childList: true, subtree: true }); });
+export async function clearThumbs() { Q.clear(); PENDING.clear(); READY.clear(); try { await caches.delete(CACHE); } catch (e) { console.debug("sidebar-manhwa", e); } }
+Hooks.once('ready', () => {
+  const sb = document.getElementById('sidebar') || document.body;
+  prewarm(sb);
+  // Les playlists gèrent leurs fonds avec lzSet. Les vues filtrées utilisent lazyScan.
+  new MutationObserver(records => {
+    const added = new Set(), removed = new Set();
+    const pl = ui.playlists?.element;
+    for (const m of records) {
+      for (const n of m.addedNodes) if (n.nodeType === 1 && n.isConnected && !(pl instanceof HTMLElement && pl.contains(n))) added.add(n);
+      for (const n of m.removedNodes) if (n.nodeType === 1 && !n.isConnected) removed.add(n);
+    }
+    for (const n of removed) scan(n, TARGETS, unwatch);
+    for (const n of added) {
+      let parent = n.parentElement;
+      while (parent && parent !== sb && !added.has(parent)) parent = parent.parentElement;
+      if (!added.has(parent)) prewarm(n);
+    }
+  }).observe(sb, { childList: true, subtree: true });
+});
