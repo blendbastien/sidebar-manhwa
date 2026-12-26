@@ -7,6 +7,8 @@
  */
 import { lzAttr, lzSet } from './lazy.js';
 import { withLock } from './lock.js';
+import { FRAMES, framePicker, bindFramePicker } from './frames.js';
+import { hourTint } from './scene-fx.js';
 const ID = 'sidebar-manhwa';
 
 const SCALES = {
@@ -16,7 +18,7 @@ const SCALES = {
   quartier: { label: 'Quartier', icon: 'fa-signs-post' },
   interieur: { label: 'Intérieur', icon: 'fa-door-open' }
 };
-const FRAMES = { aucun: 'Aucun', or: 'Filigrane doré', rouage: 'Rouages', neon: 'Néon', vague: 'Vagues', pointilles: 'Pointillés' };
+/* 1.35 : cadres communs à toute la barre (frames.js) */
 const WORLD_FRAME = [[/eos/, 'or'], [/clockwork/, 'rouage'], [/inertia|nova|hyperion|triangulum/, 'neon'], [/andromeda/, 'vague'], [/cordelia|eryndor|otherworld/, 'pointilles']];
 const RX_INT = /maison|dortoir|interieur|salle|chambre|biblioth|salon|hotel|cafet|batiment|palais|chateau|\bqg\b|centre commercial|gare|carcasse|appartement|bureau|taverne|auberge|boutique|magasin|laboratoire|cave|manoir|temple|eglise|cathedrale|prison|arene|jardin/;
 const RX_QUART = /quartier|district|zone|secteur|^nord|^sud|^est |^est$|^ouest|^centre/;
@@ -66,14 +68,15 @@ function guessScale(f) {
   if (RX_QUART.test(n)) return 'quartier';
   return d >= 3 ? 'interieur' : 'zone';
 }
-function guessFrame(f) { const n = norm(worldOf({ folder: f })?.name ?? f.name); for (const [re, fr] of WORLD_FRAME) if (re.test(n)) return fr; return 'aucun'; }
+/* 1.35.2 : le cadre automatique d'un monde ne va qu'au dossier du monde lui-même, plus à ses sous-dossiers */
+function guessFrame(f) { const w = worldOf({ folder: f }); if (w && f.folder && worldOf({ folder: f.folder })?.name === w.name) return 'aucun'; const n = norm(w?.name ?? f.name); for (const [re, fr] of WORLD_FRAME) if (re.test(n)) return fr; return 'aucun'; }
 let _dc = new Map();
-const DEF = { scale: '', img: '', op: 40, x: 50, y: 50, angle: 110, icon: '', c1: '', c2: '', accent: '', frame: '' };
+const DEF = { scale: '', img: '', op: 40, x: 50, y: 50, angle: 110, icon: '', c1: '', c2: '', accent: '', frame: '', frameSub: '' };
 function applyOwn(d, own) { for (const k of Object.keys(DEF)) if (own?.[k] !== undefined && own[k] !== '' && own[k] !== null) d[k] = own[k]; return d; }
 function fDecor(f, withOwn = true) {
   const ck = `${f.id}${withOwn ? '' : '~'}`; if (_dc.has(ck)) return _dc.get(ck);
   const par = f.folder ? fDecor(f.folder) : null;
-  const d = { ...DEF, scale: guessScale(f), c1: colorOf(f) || par?.c1 || '#3b4266', c2: '', angle: par?.angle ?? 110, frame: par?.frame || guessFrame(f), op: 40 };
+  const d = { ...DEF, scale: guessScale(f), c1: colorOf(f) || par?.c1 || '#3b4266', c2: '', angle: par?.angle ?? 110, frame: par?.frameSub ? (par.frame || 'aucun') : guessFrame(f), frameSub: !!par?.frameSub, op: 40 };   /* le cadre ne passe aux sous-dossiers que si « Appliquer aux sous-dossiers » est coché */
   if (withOwn) applyOwn(d, st().folders[f.id]);
   if (!d.icon) d.icon = SCALES[d.scale]?.icon ?? 'fa-folder';
   if (!d.accent) d.accent = d.c1;
@@ -89,7 +92,7 @@ function setVars(el, d) {
   el.style.setProperty('--sbs-pos', `${d.x}% ${d.y}%`);
   lzSet(el, '--sbs-img', hasImg(d) ? String(d.img) : '');
 }
-const layers = d => `${hasImg(d) ? '<span class="sbs-bg sbs-x"></span>' : ''}<span class="sbs-tint sbs-x"></span><span class="sbs-fr sbs-x fr-${d.frame}"></span><span class="sbs-wm sbs-x ${iconCls(d.icon)}"></span><span class="sbs-gl sbs-x"></span>`;
+const layers = d => `${hasImg(d) ? '<span class="sbs-bg sbs-x"></span>' : ''}<span class="sbs-tint sbs-x"></span><span class="sbs-fr sbs-x sbfr fr-${FRAMES[d.frame] ? d.frame : 'aucun'}"></span><span class="sbs-wm sbs-x ${iconCls(d.icon)}"></span><span class="sbs-gl sbs-x"></span>`;
 
 /* ---------- état ---------- */
 const S = { text: '', worlds: new Set(), scales: new Set(), nav: false, fav: false, filters: false, focus: null, pinTab: 'fav' };
@@ -176,7 +179,11 @@ function orderTree(list) {
       if (li.classList.contains('folder')) li.style.order = String(fi++);
       else if (li.classList.contains('scene')) { const s = game.scenes.get(li.dataset.entryId); if (s) sc.push({ li, s, idx }); }
     });
-    sc.sort((x, y) => cmpScenes(x.s, y.s) || x.idx - y.idx).forEach((e, i) => { e.li.style.order = String(1000 + i); });
+    /* 1.35.5 : en tri « Foundry », l'arbre garde l'ordre de Foundry (A → Z ou manuel selon le dossier), favoris devant.
+       Avant, il rangeait toujours par rang puis par nom : un dossier « A → Z » sortait dans l'ordre manuel, et dans un dossier manuel
+       les entrées de même rang n'étaient pas à la place où Foundry les croyait → un glisser-déposer tombait ailleurs. */
+    const core = (G('scSort') || 'core') === 'core'; const favOf = s => scRec(s.id).fav ? 1 : 0;
+    sc.sort((x, y) => (core ? (favOf(y.s) - favOf(x.s)) : cmpScenes(x.s, y.s)) || x.idx - y.idx).forEach((e, i) => { e.li.style.order = String(1000 + i); });
   }
 }
 
@@ -437,7 +444,8 @@ function clearFill() {
   for (const t of FILL.rts) { try { t.destroy(true); } catch (e) { /* déjà détruit */ } }
   FILL = null;
 }
-const grey = k => { const v = Math.max(0, Math.min(255, Math.round(255 * k))); return (v << 16) | (v << 8) | v; };
+/* luminosité du remplissage, teintée comme l'ambiance de la scène (1.39) */
+const grey = k => { const T = hourTint(); const v = T.map(t => Math.max(0, Math.min(255, Math.round(255 * k * t)))); return (v[0] << 16) | (v[1] << 8) | v[2]; };
 function smallTex(tex, h, blur, rts) {
   const w = Math.max(1, Math.round(tex.width * h / tex.height));
   const sp = new PIXI.Sprite(tex); sp.width = w; sp.height = h;
@@ -597,7 +605,8 @@ async function openDecor(f) {
     <div class="sbs-prevwrap"><div class="sbs-prev sbs-card sbs-${cur.scale}"><span class="sbs-bg"></span><span class="sbs-tint"></span><span class="sbs-fr"></span><span class="sbs-wm"></span><span class="sbs-gl"></span><span class="sbs-ic"></span><span class="sbs-pn"><b>${esc(f.name)}</b><small></small></span></div></div>
     <fieldset><legend>Échelle et cadre</legend><div class="sbm-grid2">
       <label>Échelle<select name="scale">${Object.entries(SCALES).map(([k, v]) => `<option value="${k}" ${k === cur.scale ? 'selected' : ''}>${v.label}${k === base.scale ? ' (auto)' : ''}</option>`).join('')}</select></label>
-      <label>Cadre<select name="frame">${Object.entries(FRAMES).map(([k, v]) => `<option value="${k}" ${k === cur.frame ? 'selected' : ''}>${v}${k === base.frame ? ' (auto)' : ''}</option>`).join('')}</select></label></div></fieldset>
+</div></fieldset>
+    <fieldset><legend>Cadre</legend><label class="sbm-cb"><input type="checkbox" name="frameSub" ${cur.frameSub ? 'checked' : ''}> Appliquer aussi aux sous-dossiers</label>${framePicker(cur.frame, { color: cur.accent || cur.c1, name: 'Dossier', auto: base.frame })}</fieldset>
     <fieldset><legend>Image</legend>
       <div class="sbm-frow"><input type="text" name="img" value="${esc(hasImg(own) ? own.img : '')}" placeholder="Chemin de l'image"><a class="sbm-btn" data-pick><span class="fa-solid fa-folder-open"></span></a></div>
       <div class="sbm-grid3"><label>Opacité <b data-out="op"></b><input type="range" name="op" min="0" max="100" step="1" value="${cur.op}"></label>
@@ -614,6 +623,7 @@ async function openDecor(f) {
     const v = n => el.querySelector(`[name="${n}"]`); const o = {};
     if (v('scale').value !== base.scale) o.scale = v('scale').value;
     if (v('frame').value !== base.frame) o.frame = v('frame').value;
+    if (v('frameSub').checked !== !!base.frameSub) o.frameSub = v('frameSub').checked;
     if (v('img').value.trim()) o.img = v('img').value.trim();
     for (const k of ['op', 'x', 'y', 'angle']) { const n = Number(v(k).value); if (n !== base[k]) o[k] = n; }
     if (v('icon').value.trim()) o.icon = v('icon').value.trim();
@@ -625,7 +635,7 @@ async function openDecor(f) {
     const pv = el.querySelector('.sbs-prev'); setVars(pv, d);
     pv.className = `sbs-prev sbs-card sbs-${d.scale}`;
     pv.querySelector('.sbs-bg').style.display = hasImg(d) ? '' : 'none';
-    pv.querySelector('.sbs-fr').className = `sbs-fr fr-${d.frame}`;
+    pv.querySelector('.sbs-fr').className = `sbs-fr sbfr fr-${FRAMES[d.frame] ? d.frame : 'aucun'}`;
     pv.querySelector('.sbs-wm').className = `sbs-wm ${iconCls(d.icon)}`;
     pv.querySelector('.sbs-ic').className = `sbs-ic ${iconCls(d.icon)}`;
     pv.querySelector('small').textContent = SCALES[d.scale].label;
@@ -638,7 +648,7 @@ async function openDecor(f) {
       { action: 'reset', label: 'Réinitialiser', icon: 'fa-solid fa-rotate-left' }, { action: 'cancel', label: 'Annuler', icon: 'fa-solid fa-xmark' }],
     render: (event, dlg) => {
       el = dlgEl(dlg, '.sbs-decor');
-      el.addEventListener('input', preview); el.addEventListener('change', preview);
+      el.addEventListener('input', preview); el.addEventListener('change', preview); bindFramePicker(el, () => preview());
       el.querySelector('[data-pick]').addEventListener('click', ev => {
         ev.preventDefault(); const inp = el.querySelector('[name="img"]'); const FP = foundry.applications.apps.FilePicker.implementation;
         new FP({ type: 'image', current: inp.value, callback: path => { inp.value = path; preview(); } }).render(true);
@@ -739,15 +749,15 @@ Hooks.once('init', () => {
     _st = null; refresh();
     if (canvas?.scene && JSON.stringify(scRec(canvas.scene.id).fill ?? null) !== before) drawFill();
   } });
-  reg('scEnabled', { name: 'Habillage de l\'onglet Scènes', hint: 'Échelles, atlas, recherche, passages. Décocher rend l\'onglet d\'origine.', scope: 'client', config: true, type: Boolean, default: true, onChange: () => ui.scenes?.render() });
-  reg('scMemoMode', { scope: 'client', config: false, type: String, default: 'hold' });
-  reg('scMemoDelay', { scope: 'client', config: false, type: Number, default: 0.6 });
-  reg('scDensity', { scope: 'client', config: false, type: String, default: 'grande', onChange: () => refresh() });
-  reg('scSort', { scope: 'client', config: false, type: String, default: 'core', onChange: () => { refresh(); } });
-  reg('scTools', { name: 'Scènes : barre d\'outils en haut de l\'onglet', hint: 'Recherche, Arbre / Atlas, filtres, tri, favorites / récentes, passages. Désactivée par défaut.', scope: 'client', config: true, type: Boolean, default: false, onChange: () => refresh() });
-  reg('scMenu', { name: 'Scènes : clic droit', hint: 'Simple : Activer, Configurer, Précharger, Position de vue, Navigation, Permissions, Supprimer, Dupliquer, Scenery. Complet : tout, plus Mémo MJ, Favorite, Fond de la carte, Passages.', scope: 'client', config: true, type: String, choices: { simple: 'Simple', complet: 'Complet' }, default: 'simple', onChange: () => ui.scenes?.render() });
-  reg('scPins', { scope: 'client', config: false, type: Boolean, default: false, onChange: () => refresh() });
-  reg('scPass', { scope: 'client', config: false, type: Boolean, default: false, onChange: () => refresh() });
+  reg('scEnabled', { name: 'Habillage de l\'onglet Scènes', hint: 'Échelles, atlas, recherche, passages. Décocher rend l\'onglet d\'origine.', scope: 'user', config: true, type: Boolean, default: true, onChange: () => ui.scenes?.render() });
+  reg('scMemoMode', { scope: 'user', config: false, type: String, default: 'hold' });
+  reg('scMemoDelay', { scope: 'user', config: false, type: Number, default: 0.6 });
+  reg('scDensity', { scope: 'user', config: false, type: String, default: 'grande', onChange: () => refresh() });
+  reg('scSort', { scope: 'user', config: false, type: String, default: 'core', onChange: () => { refresh(); } });
+  reg('scTools', { name: 'Scènes : barre d\'outils en haut de l\'onglet', hint: 'Recherche, Arbre / Atlas, filtres, tri, favorites / récentes, passages. Désactivée par défaut.', scope: 'user', config: true, type: Boolean, default: false, onChange: () => refresh() });
+  reg('scMenu', { name: 'Scènes : clic droit', hint: 'Simple : Activer, Configurer, Précharger, Position de vue, Navigation, Permissions, Supprimer, Dupliquer, Scenery. Complet : tout, plus Mémo MJ, Favorite, Fond de la carte, Passages.', scope: 'user', config: true, type: String, choices: { simple: 'Simple', complet: 'Complet' }, default: 'simple', onChange: () => ui.scenes?.render() });
+  reg('scPins', { scope: 'user', config: false, type: Boolean, default: false, onChange: () => refresh() });
+  reg('scPass', { scope: 'user', config: false, type: Boolean, default: false, onChange: () => refresh() });
   game.settings.registerMenu(ID, 'scConfig', { name: 'Scènes : réglages', label: 'Réglages des scènes…', hint: 'Barre d\'outils, clic droit, mémo MJ, taille, fond des cartes.', icon: 'fa-solid fa-map', restricted: false, type: class extends foundry.applications.api.ApplicationV2 { static DEFAULT_OPTIONS = { id: 'sbs-menu-shim' }; async render() { await openConfig(); return this; } async _renderHTML() { return ''; } _replaceHTML() {} } });
   reg('scFillAuto', { scope: 'world', config: false, type: String, default: 'aucun', onChange: () => drawFill() });
   reg('scFillScope', { scope: 'world', config: false, type: String, default: 'etroites', onChange: () => drawFill() });
@@ -756,6 +766,7 @@ Hooks.once('init', () => {
 Hooks.on('renderSceneDirectory', (app, html) => { try { enhance(elOf(html) ?? app.element); } catch (e) { console.error(`${ID} | scènes`, e); } });
 Hooks.on('canvasReady', () => { drawFill(); });
 Hooks.on('canvasTearDown', () => clearFill());
+Hooks.on('sbfxMood', () => { if (FILL) drawFill(); });
 Hooks.on('canvasReady', () => {
   if (!game.user.isGM || !canvas.scene) return;
   const v = lsGet(LS.viewed, {}); v[canvas.scene.id] = Date.now();
@@ -765,13 +776,25 @@ Hooks.on('canvasReady', () => {
 Hooks.on('updateScene', (s, ch) => {
   if (ch.active === true && game.user.isGM && game.users.activeGM?.id === game.user.id) saveSt(x => { x.stats[s.id] = { ...(x.stats[s.id] ?? {}), active: Date.now() }; });
 });
+/* 1.35.5 : le remplissage du fond a son bouton dans les paramètres de la scène (onglet de base, sous l'image de fond) ;
+ * il ouvre la même fenêtre que « Fond de la carte… » du clic droit, et dit à côté ce qui est réglé pour cette scène */
+Hooks.on('renderSceneConfig', (app, html) => { try {
+  if (!game.user.isGM) return; const root = elOf(html) ?? app.element; const s = app.document; if (!root || !s || root.querySelector('.sbs-fillrow')) return;
+  const anchor = root.querySelector('[name="background.src"]')?.closest('.form-group'); if (!anchor) return;
+  const label = () => { const m = scRec(s.id).fill?.mode; return !m ? 'Automatique (réglage général)' : m === 'aucun' ? 'Aucun' : (FILL_MODES[m] || m); };
+  const row = document.createElement('div'); row.className = 'form-group sbs-fillrow';
+  row.innerHTML = `<label>Remplissage du fond</label><div class="form-fields"><button type="button" class="sbs-fillbtn"><i class="fa-solid fa-panorama"></i> Régler…</button><span class="sbs-fillstate"></span></div><p class="hint">Ce qui remplit la marge et l'extérieur de la carte : flou, miroir, dégradé, couleur ou image.</p>`;
+  row.querySelector('.sbs-fillstate').textContent = label();
+  row.querySelector('button').addEventListener('click', async ev => { ev.preventDefault(); await openFill(s); const st = row.querySelector('.sbs-fillstate'); if (st?.isConnected) st.textContent = label(); });
+  anchor.after(row);
+} catch (e) { console.error(`${ID} | paramètres de scène`, e); } });
 Hooks.on('getFolderContextOptions', (app, opts) => {
   if (!isSceneDir(app)) return;
   opts.push({ name: 'Habillage', icon: '<i class="fa-solid fa-palette"></i>', condition: () => game.user.isGM,
     callback: t => { const f = game.folders.get(elOf(t)?.closest('[data-folder-id]')?.dataset.folderId); if (f) openDecor(f); } });
 });
 /* clic droit « simple » : seulement Activer, Configurer, Permissions, Supprimer, Dupliquer (+ Scenery si le module est là) */
-const SIMPLE_KEEP = /^(SCENE\.Activate|SCENE\.Configure|SCENE\.Preload|SCENE\.ToggleNav|MonksSceneNavigation\.SetViewPosition|OWNERSHIP\.Configure|SIDEBAR\.Delete|SIDEBAR\.Duplicate|Activer|Activate|Configurer|Configure|Permissions|Configure Ownership|Supprimer|Delete|Dupliquer|Duplicate|Preload Scene|Précharger.*|Toggle Navigation|.*navigation.*|Set View Position|Position de vue.*|Définir la vue.*|Scenery.*)$/i;
+const SIMPLE_KEEP = /^(SCENE\.Activate|SCENE\.Configure|SCENE\.Preload|SCENE\.ToggleNav|MonksSceneNavigation\.SetViewPosition|OWNERSHIP\.Configure|SIDEBAR\.Delete|SIDEBAR\.Duplicate|Activer|Activate|Configurer|Configure|Permissions|Configure Ownership|Supprimer|Delete|Dupliquer|Duplicate|Preload Scene|Précharger.*|Toggle Navigation|.*navigation.*|Set View Position|Position de vue.*|Définir la vue.*|Scenery.*|Ambiance et transition.*)$/i;
 function simpleMenu(opts) {
   const lab = o => { const n = String(o.name ?? ''); const t = game.i18n.has?.(n) ? game.i18n.localize(n) : n; return `${n}|${t}`; };
   const kept = opts.filter(o => lab(o).split('|').some(x => SIMPLE_KEEP.test(x.trim())));

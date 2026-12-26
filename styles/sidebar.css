@@ -76,7 +76,8 @@
 .sbm li.sound.sbm-s .sound-controls .sbm-b { height: 20px; }
 /* boucle : état lisible en permanence (plus de grisé général) */
 .sbm li.sound.sbm-s .sound-controls [data-action*="epeat"], .sbm li.sound.sbm-s .sound-controls .fa-rotate { opacity: .28; color: #c4c8d8; }
-.sbm li.sound.sbm-s.sbm-loop .sound-controls [data-action*="epeat"], .sbm li.sound.sbm-s.sbm-loop .sound-controls .fa-rotate { opacity: 1; color: var(--sbm-accent, #8ecae6); filter: brightness(1.35); }
+/* 1.35.4 : boucle activée = toujours le même vert, quelle que soit la couleur du dossier (avant : la couleur du dossier, parfois presque noire) */
+.sbm li.sound.sbm-s.sbm-loop .sound-controls [data-action*="epeat"], .sbm li.sound.sbm-s.sbm-loop .sound-controls .fa-rotate { opacity: 1; color: #4dff9a; filter: none; background: #0b2a1ad9; border-radius: 6px; box-shadow: inset 0 0 0 1px #4dff9a99, 0 0 8px -2px #4dff9a; }
 
 /* étoile et étiquettes des pistes : place réservée (visibility) pour que rien ne bouge au survol */
 .sbm li.sound.sbm-s:not(:hover) .sbm-star:not(.on), .sbm li.sound.sbm-s:not(:hover) .sbm-tool { display: inline-flex; visibility: hidden; }
@@ -165,7 +166,7 @@
 .sbm-srow.is-playing .sbm-eq { color: var(--sbm-accent, #8ecae6); }
 .sbm-srow:not(:hover) .sbm-star:not(.on) { visibility: hidden; }
 .sbm-srow .sbm-rep { opacity: .28; }
-.sbm-srow .sbm-rep.on { opacity: 1; color: var(--sbm-accent, #8ecae6); filter: brightness(1.35); }
+.sbm-srow .sbm-rep.on { opacity: 1; color: #4dff9a; filter: none; text-shadow: 0 0 6px #4dff9a99; }
 .sbm-srow.is-paused .sbm-sname { font-style: italic; opacity: .8; }
 .sbm-sname { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .sbm-sname > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -264,3 +265,38 @@
 .sbm-card::after { content: ""; position: absolute; top: 0; bottom: 0; left: -45%; width: 30%; z-index: 0; pointer-events: none; background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .13), transparent); transform: skewX(-18deg); opacity: 0; transition: left .55s ease, opacity .2s; }
 .sbm-card:hover::after { left: 115%; opacity: 1; }
 .sbm-card > :not(.sbm-bg):not(.sbm-wm) { position: relative; z-index: 1; }
+
+/* 1.31 — réglages par défaut en cascade */
+.sbm-dv .window-content { padding: 10px 12px; }
+.sbm-dvp { gap: 9px; }
+.sbm-dv-row { display: grid; grid-template-columns: 140px minmax(0, 1fr) 160px; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; border: 1px solid transparent; }
+.sbm-dv-row.on { background: #ffd16612; border-color: #ffd16640; }
+.sbm-dv-n { font-weight: 600; color: #f0f1f8; font-size: 12.5px; }
+.sbm-dv-row .sbm-dv-mode { width: 100%; }
+.sbm-dv-row.on .sbm-dv-mode { color: #ffd166 !important; border-color: #ffd16680 !important; }
+.sbm-dv-c { display: flex; align-items: center; min-width: 0; }
+.sbm-dv-c select { width: 100%; }
+.sbm-dv-c :disabled { opacity: .45; }
+.sbm-dv-rng { display: flex; align-items: center; gap: 6px; width: 100%; } .sbm-dv-rng output { min-width: 40px; text-align: right; color: #e9ebf5; font-size: 12px; font-variant-numeric: tabular-nums; }
+.sbm-dv-num { display: flex; align-items: center; gap: 5px; } .sbm-dv-num input { width: 70px; background: #1b1e2d !important; color: #f0f1f8 !important; border: 1px solid #343a55 !important; border-radius: 5px; height: 26px; padding: 0 6px; } .sbm-dv-num small { color: #a9afc8; }
+.sbm-dv-src { grid-column: 2 / 4; color: #a9afc8; font-size: 11px; margin-top: -3px; } .sbm-dv-src.hid { display: none; }
+.sbm-dv-tab { width: 100%; border-collapse: collapse; font-size: 12.5px; color: #e9ebf5; } .sbm-dv-tab th { text-align: left; color: #ffd166; font-size: 11px; font-weight: 600; padding: 3px 4px; border-bottom: 1px solid #2c3250; }
+.sbm-dv-tab td { padding: 5px 4px; border-bottom: 1px solid #22263a; } .sbm-dv-tab td small { color: #a9afc8; }
+.sbm-dvbtn { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; background: #1f2336 !important; color: #f0f1f8 !important; border: 1px solid #ffd16680 !important; border-radius: 6px; padding: 4px 12px; height: auto; line-height: 1.6; cursor: pointer; }
+.sbm-dvbtn:hover { background: #2a2f47 !important; }
+.sbm .sbm-defm { color: #ffd166; font-size: .82em; opacity: .85; margin: 0 2px; }
+
+/* 1.31.2 · noms de dossier trop longs : ils passent à la ligne, sans être réduits, dans tous les autres onglets
+ * (Scènes, Playlists, Macros, Tables, Cartes, Compendiums…) ; le bandeau grandit. Acteurs / Objets / Journal : voir journal.css. */
+.sidebar-tab.directory li.folder > header.folder-header { height: auto !important; align-items: center; }
+.sidebar-tab.directory:not(.sbj, .sbi, .sba, .sbs, .sbm) li.folder > header.folder-header { min-height: 36px; padding-top: 4px; padding-bottom: 4px; }
+.sidebar-tab.directory li.folder > header.folder-header .folder-name { flex: 1 1 0; min-width: 0; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: break-word; word-break: normal; hyphens: auto; line-height: 1.15 !important; padding: 2px 0; }
+.sbs li.folder > header.sbs-card, .sbm li.folder > header.sbm-fcard { padding-top: 5px; padding-bottom: 5px; }
+
+/* 1.33 — mode immersif : l'interface autour de la scène s'efface (elle reste en place, invisible et sans prise) */
+body.sbm-immersive :is(#ui-left, #ui-right, #hotbar, #scene-navigation, #players, #scene-controls, #sidebar) { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; transition: opacity .25s ease, visibility 0s linear .25s; }
+body.sbm-immersive-hz #horlogia-hud { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
+body.sbm-immersive-menu #ms-menubar { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
+#sbm-immersive-tab { position: fixed; left: 0; top: 50%; translate: 0 -50%; z-index: 95; width: 16px; height: 56px; display: flex; align-items: center; justify-content: center; border-radius: 0 8px 8px 0; background: #0b1020cc; border: 1px solid color-mix(in srgb, var(--ms-acc, #5ee0ff) 45%, transparent); border-left: 0; color: var(--ms-acc, #5ee0ff); font-size: 9px; cursor: pointer; opacity: .25; transition: opacity .15s, width .15s; }
+#sbm-immersive-tab:hover { opacity: 1; width: 26px; font-size: 12px; }
+#sbm-immersive-tab.on { opacity: .12; } #sbm-immersive-tab.on:hover { opacity: 1; }

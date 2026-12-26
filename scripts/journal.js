@@ -28,7 +28,7 @@ const POS_CSS = { center: ["cover", "center center", 1], top: ["cover", "center 
 export const framingOf = doc => { if (!doc) return "center"; if (doc.documentName === "JournalEntry") return doc.getFlag(ID, "thumbPos") || "center"; const f = globalThis.MANHWA?.framing; if (f) return f(doc); return doc.system?.portrait || doc.system?.imgPos || "center"; };
 /** applique le cadrage à une vignette ; les zooms passent par un cadre qui coupe ce qui dépasse */
 export function frameThumb(img, pos) {
-  if (!img) return; const c = POS_CSS[pos] || POS_CSS.center; img.style.objectFit = c[0]; img.style.objectPosition = c[1]; img.classList.toggle("sbj-contain", c[0] === "contain");
+  if (!img) return; const c = (String(pos).startsWith("c:") && globalThis.MANHWA?.framingCss?.(pos)) || POS_CSS[pos] || POS_CSS.center;   /* 1.30.3 : recadrage libre de la Fiche (« c:x,y,z ») */ img.style.objectFit = c[0]; img.style.objectPosition = c[1]; img.classList.toggle("sbj-contain", c[0] === "contain");
   let wrap = img.parentElement?.classList.contains("sbj-frame") ? img.parentElement : null;
   if (c[2] !== 1) { if (!wrap) { wrap = document.createElement("span"); wrap.className = "sbj-frame"; img.replaceWith(wrap); wrap.append(img); } img.style.transform = `scale(${c[2]})`; img.style.transformOrigin = c[1]; }
   else { img.style.transform = ""; if (wrap) wrap.replaceWith(img); }
@@ -114,11 +114,8 @@ const refitFolders = () => requestAnimationFrame(() => { for (const app of [ui.j
 function wrapFolderNames(root) { for (const h of root.querySelectorAll('li.folder > header .folder-name, li.folder > header h3')) { if (h.querySelector(':scope > .sbj-fn')) continue;
   for (const n of [...h.childNodes]) if (n.nodeType === 3 && n.textContent.trim()) { const sp = document.createElement('span'); sp.className = 'sbj-fn'; sp.lang = game.i18n?.lang || 'fr'; /* césure correcte des noms longs */ sp.textContent = n.textContent.trim(); n.replaceWith(sp); } }
   fitFolderNames(root); if (!root._sbjRO) { root._sbjRO = new ResizeObserver(() => fitFolderNames(root)); root._sbjRO.observe(root); } }
-/* un nom trop long : on réduit d'abord sa taille (jusqu'à −22 %), puis, si le dossier est assez haut, il passe sur deux lignes */
-function fitFolderNames(root) { if (document.documentElement.classList.contains('sbj-wrap')) { for (const sp of root.querySelectorAll('.sbj-fn')) { sp.classList.remove('sbj-fn2'); sp.style.fontSize = ''; } return; }
-  if (!root.isConnected || !root.offsetWidth) return;
-  for (const sp of root.querySelectorAll('.sbj-fn')) { sp.classList.remove('sbj-fn2'); sp.style.fontSize = ''; const w = sp.clientWidth; if (!w) continue; const need = sp.scrollWidth; if (need <= w + 1) continue;
-    const r = w / need; if (r >= 0.78) sp.style.fontSize = `${(r * 0.985).toFixed(3)}em`; else if ((sp.closest('header')?.offsetHeight || 0) >= 36) sp.classList.add('sbj-fn2'); else sp.style.fontSize = '0.78em'; } }
+/* 1.31.2 : un nom de dossier trop long passe à la ligne, dans tous les modes, sans jamais être réduit (plus de réduction ni de « … ») */
+function fitFolderNames(root) { for (const sp of root.querySelectorAll('.sbj-fn')) { sp.classList.remove('sbj-fn2'); sp.style.fontSize = ''; } }
 
 /* ---------- Journal ---------- */
 function enhanceJournal(root) {
@@ -222,7 +219,7 @@ async function openKinds() {
   await game.settings.set(ID, 'jKinds', out);
   const v = n => el.querySelector(`[name="${n}"]`).checked;
   if (G('jItems') !== v('jItems')) await game.settings.set(ID, 'jItems', v('jItems'));
-  { const cs = el.querySelector('[name="jChatStyle"]').value; if (!G('jChat')) await game.settings.set(ID, 'jChat', true); if (G('jChatStyle') !== cs) await game.settings.set(ID, 'jChatStyle', cs); }
+  { const cs = el.querySelector('[name="jChatStyle"]').value; if (game.user.isGM && G('jChatTheme') !== cs) await game.settings.set(ID, 'jChatTheme', cs); }
   if (G('jActors') !== v('jActors')) await game.settings.set(ID, 'jActors', v('jActors'));
   { const ff = el.querySelector('[name="jFolderFont"]').value; if (G('jFolderFont') !== ff) await game.settings.set(ID, 'jFolderFont', ff); }
   { const fm = el.querySelector('[name="jFolderMode"]').value; if (G('jFolderMode') !== fm) await game.settings.set(ID, 'jFolderMode', fm); }
@@ -245,7 +242,8 @@ function enhanceActors(root) { if (!root) return; frameAll(root, game.actors); w
 /* styles du chat (classe sbc-<style> à côté de sbc) */
 export const CHAT_STYLES = { foundry: 'Foundry (par défaut, sans habillage)', neon: 'Néon (bleu nuit)', claire: 'Fantasy claire', sombre: 'Fantasy sombre', terminal: 'Terminal système', bulles: 'Messagerie (bulles)', verre: 'Verre dépoli', sang: 'Encre & sang (dark)', sobre: 'Sobre' };
 /* style en vigueur : « Parchemin » (avant 1.20) = Fantasy claire ; l'ancienne case « Même habillage pour le Chat » décochée = Foundry */
-const chatStyle = () => { if (!G('jChat')) return 'foundry'; const v = G('jChatStyle') || 'neon'; return v === 'parchemin' ? 'claire' : (CHAT_STYLES[v] ? v : 'neon'); };
+/* 1.35 : le thème du chat est choisi par le MJ pour tout le monde (réglage monde) ; l'ancien choix personnel ne sert plus qu'à la reprise */
+const chatStyle = () => { const w = G('jChatTheme'); if (w && CHAT_STYLES[w]) return w; if (!G('jChat')) return 'foundry'; const v = G('jChatStyle') || 'neon'; return v === 'parchemin' ? 'claire' : (CHAT_STYLES[v] ? v : 'neon'); };
 function styleChat(el) { if (!el) return; const st = chatStyle(), on = st !== 'foundry'; el.classList.toggle('sbc', on); for (const k of Object.keys(CHAT_STYLES)) el.classList.toggle(`sbc-${k}`, on && st === k); el.classList.remove('sbc-parchemin'); }
 function enhanceChat(root) { styleChat(root); fixAll(root); }
 const applyChat = () => { for (const s of ['#chat', '#chat-notifications', '#chat-popout', '.chat-popout']) document.querySelectorAll(s).forEach(el => { styleChat(el); fixAll(el); }); };
@@ -279,27 +277,28 @@ Hooks.on('renderChatMessageHTML', (msg, html) => { const el = html instanceof HT
 /* ---------- branchements ---------- */
 Hooks.once('init', () => {
   const reg = (k, o) => game.settings.register(ID, k, o);
-  reg('jEnabled', { name: 'Habillage de l\'onglet Journal', hint: 'Liste simple façon Roll20 : une icône et une couleur par type d\'entrée, vignette des entrées image, marque « visible des joueurs », dossiers en couleur. Décocher rend l\'onglet d\'origine.', scope: 'client', config: true, type: Boolean, default: true, onChange: () => ui.journal?.render() });
-  reg('jItems', { name: 'Même habillage pour l\'onglet Objets', scope: 'client', config: true, type: Boolean, default: true, onChange: () => ui.items?.render() });
-  reg('jActors', { name: 'Même habillage pour l\'onglet Acteurs', scope: 'client', config: true, type: Boolean, default: true, onChange: () => ui.actors?.render() });
-  reg('jChat', { name: 'Habillage du Chat (ancien réglage)', scope: 'client', config: false, type: Boolean, default: true, onChange: applyChat });
-  reg('jChatStyle', { name: 'Style du chat', hint: 'Foundry (par défaut), néon, fantasy claire, fantasy sombre, terminal, bulles de messagerie, verre, encre & sang ou sobre.', scope: 'client', config: true, type: String, choices: CHAT_STYLES, default: 'neon', onChange: () => { if (!G('jChat')) game.settings.set(ID, 'jChat', true); else applyChat(); } });
+  reg('jEnabled', { name: 'Habillage de l\'onglet Journal', hint: 'Liste simple façon Roll20 : une icône et une couleur par type d\'entrée, vignette des entrées image, marque « visible des joueurs », dossiers en couleur. Décocher rend l\'onglet d\'origine.', scope: 'user', config: true, type: Boolean, default: true, onChange: () => ui.journal?.render() });
+  reg('jItems', { name: 'Même habillage pour l\'onglet Objets', scope: 'user', config: true, type: Boolean, default: true, onChange: () => ui.items?.render() });
+  reg('jActors', { name: 'Même habillage pour l\'onglet Acteurs', scope: 'user', config: true, type: Boolean, default: true, onChange: () => ui.actors?.render() });
+  reg('jChat', { name: 'Habillage du Chat (ancien réglage)', scope: 'user', config: false, type: Boolean, default: true, onChange: applyChat });
+  reg('jChatTheme', { name: 'Thème du chat (pour tous)', hint: 'Choisi par le MJ, le même pour tous les joueurs. Aussi depuis le bouton palette au-dessus du chat.', scope: 'world', config: true, type: String, choices: { '': '(pas encore choisi)', ...CHAT_STYLES }, default: '', onChange: () => { applyChat(); chatThemeBtn(); } });
+  reg('jChatStyle', { name: 'Style du chat (ancien choix personnel)', hint: 'Remplacé par « Thème du chat (pour tous) », choisi par le MJ.', scope: 'user', config: false, type: String, choices: CHAT_STYLES, default: 'neon', onChange: () => { if (!G('jChat')) game.settings.set(ID, 'jChat', true); else applyChat(); } });
   for (const [k, lbl, fn] of [['jFolderHJournal', 'Journal', () => ui.journal?.render()], ['jFolderHItems', 'Objets', () => ui.items?.render()], ['jFolderHActors', 'Acteurs', () => ui.actors?.render()]])
-    reg(k, { name: `Hauteur des dossiers : ${lbl} (px)`, scope: 'client', config: true, type: Number, range: { min: 14, max: 64, step: 2 }, default: 32, onChange: fn });
-  reg('jFolderMode', { name: 'Mode des dossiers', hint: 'Esthétique actuelle avec la technique de Roll20 (noms en entier sur plusieurs lignes, retrait plafonné), tout comme avant, ou tout comme Roll20 (liste claire et plate).', scope: 'client', config: true, type: String, choices: FOLDER_MODES, default: 'hybrid', onChange: () => { applyFolderFont(); for (const a of foundry.applications.instances.values()) if (a.constructor?.name === 'RollDocSheet') a.render(); } });
-  reg('jFolderUniform', { name: 'Même taille à tous les niveaux de dossiers', hint: 'Comme Roll20 : les sous-dossiers ont la même hauteur et le même texte que les dossiers.', scope: 'client', config: true, type: Boolean, default: false, onChange: () => applyFolderFont() });
-  reg('jFolderFont', { name: 'Police des noms de dossiers', hint: 'Pour le Journal, les Objets, les Acteurs et les autres onglets habillés.', scope: 'client', config: true, type: String, choices: Object.fromEntries(Object.entries(FOLDER_FONTS).map(([k, v]) => [k, v[0]])), default: 'exo', onChange: () => applyFolderFont() });
-  reg('jFolderText', { name: 'Taille du texte des dossiers (%)', hint: 'Le texte suit déjà la hauteur des dossiers ; ce réglage l\'agrandit ou le réduit en plus.', scope: 'client', config: true, type: Number, range: { min: 40, max: 160, step: 5 }, default: 100, onChange: () => applyFolderFont() });
+    reg(k, { name: `Hauteur des dossiers : ${lbl} (px)`, scope: 'user', config: true, type: Number, range: { min: 14, max: 64, step: 2 }, default: 32, onChange: fn });
+  reg('jFolderMode', { name: 'Mode des dossiers', hint: 'Esthétique actuelle avec la technique de Roll20 (noms en entier sur plusieurs lignes, retrait plafonné), tout comme avant, ou tout comme Roll20 (liste claire et plate).', scope: 'user', config: true, type: String, choices: FOLDER_MODES, default: 'hybrid', onChange: () => { applyFolderFont(); for (const a of foundry.applications.instances.values()) if (a.constructor?.name === 'RollDocSheet') a.render(); } });
+  reg('jFolderUniform', { name: 'Même taille à tous les niveaux de dossiers', hint: 'Comme Roll20 : les sous-dossiers ont la même hauteur et le même texte que les dossiers.', scope: 'user', config: true, type: Boolean, default: false, onChange: () => applyFolderFont() });
+  reg('jFolderFont', { name: 'Police des noms de dossiers', hint: 'Pour le Journal, les Objets, les Acteurs et les autres onglets habillés.', scope: 'user', config: true, type: String, choices: Object.fromEntries(Object.entries(FOLDER_FONTS).map(([k, v]) => [k, v[0]])), default: 'exo', onChange: () => applyFolderFont() });
+  reg('jFolderText', { name: 'Taille du texte des dossiers (%)', hint: 'Le texte suit déjà la hauteur des dossiers ; ce réglage l\'agrandit ou le réduit en plus.', scope: 'user', config: true, type: Number, range: { min: 40, max: 160, step: 5 }, default: 100, onChange: () => applyFolderFont() });
   for (const [k, name, d, max] of [['jSubH', 'Hauteur des sous-dossiers (% des dossiers)', 90, 120], ['jSubText', 'Texte des sous-dossiers (%)', 100, 200], ['jSub2H', 'Hauteur des sous-sous-dossiers et plus (% des dossiers)', 85, 120], ['jSub2Text', 'Texte des sous-sous-dossiers et plus (%)', 100, 200]])
-    reg(k, { name, scope: 'client', config: true, type: Number, range: { min: 40, max, step: 5 }, default: d, onChange: () => applyFolderFont() });
-  reg('jIconJournal', { name: 'Taille des icônes : Journal (px)', scope: 'client', config: true, type: Number, range: { min: 16, max: 72, step: 2 }, default: 26, onChange: () => ui.journal?.render() });
-  reg('jIconItems', { name: 'Taille des icônes : Objets (px)', scope: 'client', config: true, type: Number, range: { min: 16, max: 72, step: 2 }, default: 26, onChange: () => ui.items?.render() });
-  reg('jIconActors', { name: 'Taille des icônes : Acteurs (px)', scope: 'client', config: true, type: Number, range: { min: 16, max: 72, step: 2 }, default: 32, onChange: () => ui.actors?.render() });
-  reg('sbWidth', { name: 'Largeur de la barre latérale (px)', hint: 'Foundry : 300 px. Roll20 est presque deux fois plus large. Se règle aussi en glissant le bord gauche de la barre.', scope: 'client', config: true, type: Number, range: { min: W_MIN, max: W_MAX, step: 10 }, default: 400, onChange: v => setSidebarWidth(v) });
-  reg('jPerm', { name: 'Permissions dans les listes', hint: 'Où afficher l\'œil « visible des joueurs », les carrés de permission et l\'étiquette PNJ : sur la vignette (le nom garde toute la largeur), sous le nom, ou à droite comme Foundry.', scope: 'client', config: true, type: String, choices: PERM_MODES, default: 'pic', onChange: () => applyLayout() });
-  reg('jNameLines', { name: 'Lignes pour les noms des entrées', hint: 'Un nom trop long passe sur 2 (ou 3) lignes au lieu d\'être coupé.', scope: 'client', config: true, type: Number, choices: { 1: '1 ligne', 2: '2 lignes', 3: '3 lignes' }, default: 2, onChange: () => applyLayout() });
-  reg('jIndent', { name: 'Retrait par niveau de sous-dossier (px)', hint: 'Avant : 30 px par niveau. Plus petit = plus de place pour les noms dans les sous-dossiers.', scope: 'client', config: true, type: Number, range: { min: 4, max: 30, step: 2 }, default: 12, onChange: () => applyLayout() });
-  reg('jSticky', { name: 'Dossiers ouverts collés en haut pendant le défilement', hint: 'Comportement de Foundry v13 : quand on descend dans un dossier ouvert, son bandeau (et celui de ses dossiers parents) reste affiché en haut de la liste. Décocher : les bandeaux défilent avec le reste, comme Roll20.', scope: 'client', config: true, type: Boolean, default: true, onChange: () => applyLayout() });
+    reg(k, { name, scope: 'user', config: true, type: Number, range: { min: 40, max, step: 5 }, default: d, onChange: () => applyFolderFont() });
+  reg('jIconJournal', { name: 'Taille des icônes : Journal (px)', scope: 'user', config: true, type: Number, range: { min: 16, max: 72, step: 2 }, default: 26, onChange: () => ui.journal?.render() });
+  reg('jIconItems', { name: 'Taille des icônes : Objets (px)', scope: 'user', config: true, type: Number, range: { min: 16, max: 72, step: 2 }, default: 26, onChange: () => ui.items?.render() });
+  reg('jIconActors', { name: 'Taille des icônes : Acteurs (px)', scope: 'user', config: true, type: Number, range: { min: 16, max: 72, step: 2 }, default: 32, onChange: () => ui.actors?.render() });
+  reg('sbWidth', { name: 'Largeur de la barre latérale (px)', hint: 'Foundry : 300 px. Roll20 est presque deux fois plus large. Se règle aussi en glissant le bord gauche de la barre.', scope: 'user', config: true, type: Number, range: { min: W_MIN, max: W_MAX, step: 10 }, default: 400, onChange: v => setSidebarWidth(v) });
+  reg('jPerm', { name: 'Permissions dans les listes', hint: 'Où afficher l\'œil « visible des joueurs », les carrés de permission et l\'étiquette PNJ : sur la vignette (le nom garde toute la largeur), sous le nom, ou à droite comme Foundry.', scope: 'user', config: true, type: String, choices: PERM_MODES, default: 'pic', onChange: () => applyLayout() });
+  reg('jNameLines', { name: 'Lignes pour les noms des entrées', hint: 'Un nom trop long passe sur 2 (ou 3) lignes au lieu d\'être coupé.', scope: 'user', config: true, type: Number, choices: { 1: '1 ligne', 2: '2 lignes', 3: '3 lignes' }, default: 2, onChange: () => applyLayout() });
+  reg('jIndent', { name: 'Retrait par niveau de sous-dossier (px)', hint: 'Avant : 30 px par niveau. Plus petit = plus de place pour les noms dans les sous-dossiers.', scope: 'user', config: true, type: Number, range: { min: 4, max: 30, step: 2 }, default: 12, onChange: () => applyLayout() });
+  reg('jSticky', { name: 'Dossiers ouverts collés en haut pendant le défilement', hint: 'Comportement de Foundry v13 : quand on descend dans un dossier ouvert, son bandeau (et celui de ses dossiers parents) reste affiché en haut de la liste. Décocher : les bandeaux défilent avec le reste, comme Roll20.', scope: 'user', config: true, type: Boolean, default: true, onChange: () => applyLayout() });
   reg('jKinds', { scope: 'world', config: false, type: Array, default: [], onChange: () => ui.journal?.render() });
   game.settings.registerMenu(ID, 'jConfig', { name: 'Journal : types d\'entrées', label: 'Types d\'entrées…', hint: 'Nom, icône et couleur de chaque type (Lieu, Personnage, Quête…).', icon: 'fa-solid fa-tags', restricted: true, type: class extends foundry.applications.api.ApplicationV2 { static DEFAULT_OPTIONS = { id: 'sbj-menu-shim' }; async render() { await openKinds(); return this; } async _renderHTML() { return ''; } _replaceHTML() {} } });
 });
@@ -307,7 +306,27 @@ Hooks.on('renderJournalDirectory', (app, html) => { try { enhanceJournal(elOf(ht
 Hooks.on('renderItemDirectory', (app, html) => { try { enhanceItems(elOf(html) ?? app.element); } catch (e) { console.error(`${ID} | objets`, e); } });
 Hooks.on('renderActorDirectory', (app, html) => { try { enhanceActors(elOf(html) ?? app.element); } catch (e) { console.error(`${ID} | acteurs`, e); } });
 Hooks.on('renderChatLog', () => applyChat());
-Hooks.once('ready', async () => { if (!G('jChat')) { await game.settings.set(ID, 'jChatStyle', 'foundry'); await game.settings.set(ID, 'jChat', true); } else if (G('jChatStyle') === 'parchemin') await game.settings.set(ID, 'jChatStyle', 'claire'); applyChat(); applyFolderFont(); });
+/* 1.35 : bouton palette au-dessus du chat (MJ seul) : un clic sur un thème le pose pour tous les joueurs */
+function chatThemeBtn() {
+  if (!game.user?.isGM) return;
+  for (const root of document.querySelectorAll('#chat-controls')) {
+    let b = root.querySelector(':scope .sbc-themebtn');
+    if (!b) { b = document.createElement('button'); b.type = 'button'; b.className = 'ui-control icon fa-solid fa-palette sbc-themebtn'; b.dataset.tooltip = 'Thème du chat (pour tous les joueurs)'; b.setAttribute('aria-label', 'Thème du chat');
+      b.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); chatThemeMenu(b); });
+      root.append(b); }   /* à la suite des boutons de confidentialité : visible chat ouvert ou replié */
+  }
+}
+function chatThemeMenu(btn) {
+  document.getElementById('sbc-thememenu')?.remove();
+  const cur = chatStyle(); const m = document.createElement('div'); m.id = 'sbc-thememenu';
+  m.innerHTML = `<header><i class="fa-solid fa-palette"></i> Thème du chat <small>pour tous les joueurs</small></header>${Object.entries(CHAT_STYLES).map(([k, v]) => `<a data-k="${k}" class="${k === cur ? 'on' : ''}"><i class="sw sbc-sw-${k}"></i>${esc(v)}${k === cur ? '<i class="fa-solid fa-check ck"></i>' : ''}</a>`).join('')}`;
+  document.body.appendChild(m); const r = btn.getBoundingClientRect(); const w = 250; m.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.right - w))}px`; m.style.bottom = `${Math.max(8, innerHeight - r.top + 6)}px`;
+  const close = () => { m.remove(); document.removeEventListener('pointerdown', away, true); }; const away = ev => { if (!m.contains(ev.target) && ev.target !== btn) close(); };
+  document.addEventListener('pointerdown', away, true);
+  m.addEventListener('click', async ev => { const a = ev.target.closest('[data-k]'); if (!a) return; close(); await game.settings.set(ID, 'jChatTheme', a.dataset.k); ui.notifications.info(`Chat : thème « ${CHAT_STYLES[a.dataset.k]} » pour tous les joueurs.`); });
+}
+Hooks.on('renderChatLog', () => chatThemeBtn());
+Hooks.once('ready', async () => { if (game.user.isGM && !G('jChatTheme') && game.users.activeGM?.id === game.user.id) { const v = G('jChat') ? (G('jChatStyle') === 'parchemin' ? 'claire' : (CHAT_STYLES[G('jChatStyle')] ? G('jChatStyle') : 'neon')) : 'foundry'; await game.settings.set(ID, 'jChatTheme', v); } setTimeout(chatThemeBtn, 300); if (!G('jChat')) { await game.settings.set(ID, 'jChatStyle', 'foundry'); await game.settings.set(ID, 'jChat', true); } else if (G('jChatStyle') === 'parchemin') await game.settings.set(ID, 'jChatStyle', 'claire'); applyChat(); applyFolderFont(); });
 Hooks.on('getJournalEntryContextOptions', (app, opts) => {
   if (opts.some(o => o.sbj)) return;
   const en = t => game.journal.get(elOf(t)?.closest('[data-entry-id]')?.dataset.entryId);

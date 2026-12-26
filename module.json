@@ -1,8 +1,8 @@
 {
   "id": "sidebar-manhwa",
   "title": "Interface - Manhwa",
-  "description": "Onglets Playlists, Scènes, Journal, Objets et Chat repensés. Playlists : cartes habillées, étiquettes, vues, favoris, sélection multiple (fondus natifs). Scènes : échelles, cadres par monde, Atlas, recherche, favorites, passages, mémo MJ, fond des cartes ; clic droit simple ou complet ; barres d'outils masquées par défaut. Journal façon Roll20 : fiche « Document » (image, description, notes du MJ, montrer aux joueurs, joueurs / éditeurs, tags, dupliquer / archiver / supprimer), bouton « Document » dans l'onglet, liste simple et rapide, une icône et une couleur par type d'entrée (gérés par le MJ), vignettes, marque « visible des joueurs » ; même habillage pour Objets et Chat, dans la DA du Catalogue. Aucun document n'est modifié. Chroniques : journaux illustrés façon journal papier (couverture portrait ou paysage, gros titre, blocs modifiables, catégories, date du jeu liée au calendrier d'Horlogia, accès par groupes, « Montrer aux joueurs » presque plein écran, Kiosque compact : filtres Jour / Mois / Année cumulables, regroupement par date, liste ou grille S/M/L ; réglages en onglets ; police, taille, couleur et surligneur directement dans la barre de l'éditeur).",
-  "version": "1.30.2",
+  "description": "Onglets Playlists, Scènes, Journal, Objets et Chat repensés. Playlists : cartes habillées, étiquettes, vues, favoris, sélection multiple (fondus natifs), réglages par défaut des musiques en cascade (global, dossier, sous-dossier, playlist ; volume, boucle, fondu, mode, tri). Scènes : échelles, cadres par monde, Atlas, recherche, favorites, passages, mémo MJ, fond des cartes ; clic droit simple ou complet ; barres d'outils masquées par défaut. Journal façon Roll20 : fiche « Document » (image, description, notes du MJ, montrer aux joueurs, joueurs / éditeurs, tags, dupliquer / archiver / supprimer), bouton « Document » dans l'onglet, liste simple et rapide, une icône et une couleur par type d'entrée (gérés par le MJ), vignettes, marque « visible des joueurs » ; même habillage pour Objets et Chat, dans la DA du Catalogue. Aucun document n'est modifié. Chroniques : journaux illustrés façon journal papier (couverture portrait ou paysage, gros titre, blocs modifiables, catégories, date du jeu liée au calendrier d'Horlogia, accès par groupes, « Montrer aux joueurs » presque plein écran, Kiosque compact : filtres Jour / Mois / Année cumulables, regroupement par date, liste ou grille S/M/L ; réglages en onglets ; police, taille, couleur et surligneur directement dans la barre de l'éditeur).",
+  "version": "1.40.0",
   "authors": [
     {
       "name": "Bastien"
@@ -14,21 +14,39 @@
   },
   "esmodules": [
     "scripts/main.js",
+    "scripts/scene-fx.js",
     "scripts/scenes.js",
     "scripts/journal.js",
+    "scripts/folders-view.js",
     "scripts/doc-sheet.js",
     "scripts/scenenav.js",
-    "scripts/chronicle.js"
+    "scripts/chronicle.js",
+    "scripts/immersive.js",
+    "scripts/frames.js"
   ],
   "styles": [
     "styles/sidebar.css",
     "styles/scenes.css",
+    "styles/scene-fx.css",
     "styles/journal.css",
     "styles/chronicle.css",
-    "styles/header-theme.css"
+    "styles/header-theme.css",
+    "styles/frames.css",
+    "styles/folders-view.css"
   ],
   "socket": true,
   "url": "https://github.com/blendbastien/sidebar-manhwa",
   "manifest": "https://github.com/blendbastien/sidebar-manhwa/releases/latest/download/module.json",
-  "download": "https://github.com/blendbastien/sidebar-manhwa/releases/latest/download/sidebar-manhwa.zip"
+  "download": "https://github.com/blendbastien/sidebar-manhwa/releases/latest/download/sidebar-manhwa.zip",
+  "relationships": {
+    "recommends": [
+      {
+        "id": "manhwa-sheet",
+        "type": "system",
+        "compatibility": {
+          "minimum": "1.67.0"
+        }
+      }
+    ]
+  }
 }

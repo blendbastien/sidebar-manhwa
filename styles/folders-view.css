@@ -1,0 +1,80 @@
+/* Interface 1.40 — vues du répertoire des journaux (codex). Tout est limité à .directory.sbv : sans cette classe, rien ne s'applique. */
+.directory.sbv { --cx-bg: #0D1320; --cx-row: #141D2E; --cx-tx: #EDF0F7; --cx-n: #B9C3D6; --cx-or: #F3CB86; --cx-h: 44px; }
+.directory.sbv.sbv-use { --cx-h: 40px; }
+.directory.sbv.sbv .directory-list { background: var(--cx-bg); padding: 6px 6px 24px; }
+.directory.sbv.sbv li.folder.sbv-f > header {
+  height: auto !important; min-height: var(--cx-h); margin: 0 0 3px; padding: 3px 8px 3px 11px; gap: 9px; display: flex; flex-wrap: nowrap; align-items: center;
+  background: var(--cx-row) !important; border: 0; border-radius: 5px; box-shadow: none; filter: none; color: var(--cx-tx); text-shadow: none; cursor: pointer; transition: background .12s; }
+.directory.sbv.sbv li.folder.sbv-f > header::after, .directory.sbv.sbv li.folder.sbv-f > header > :is(.sbfr, .sbm-ic, .sbm-wm, .sbm-bg, i) { display: none; }
+.directory.sbv.sbv li.folder.sbv-f > header > .sbv-ic { flex: 0 0 24px; width: 24px; min-width: 24px; font-size: 18px; line-height: 1; text-align: center; color: var(--ink); opacity: 1; text-shadow: none; }
+.directory.sbv.sbv li.folder.sbv-f > header .folder-name { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 26px; align-items: center; column-gap: 8px; padding: 0; font: 500 14px/1.2 system-ui, 'Segoe UI', sans-serif !important; letter-spacing: 0; }
+.directory.sbv.sbv.sbv-use li.folder.sbv-f > header .folder-name { font-size: 15px !important; }
+.directory.sbv.sbv li.folder.sbv-f > header .sbj-fn { display: block; padding: 0; line-height: 1.2; }
+.directory.sbv.sbv li.folder.sbv-f > header .sbv-full { display: none; grid-column: 1; font-size: 12px; font-weight: 400; line-height: 1.2; color: var(--cx-n); }
+.directory.sbv.sbv li.folder.sbv-f.expanded > header .sbv-full { display: block; }
+.directory.sbv.sbv li.folder.sbv-f > header .sbj-n { grid-column: 2; grid-row: 1; justify-self: end; border: 0; background: none; padding: 0; font: 500 12px/1.4 system-ui, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; color: var(--cx-n); opacity: 1; }
+/* cinq états distincts : survol = fond · clavier = contour · ouvert = filet de la couleur du dossier · dernier ouvert = or · dépôt = celui de Foundry */
+.directory.sbv.sbv li.folder.sbv-f > header:hover { background: #242F43 !important; box-shadow: none; filter: none; }
+.directory.sbv.sbv li.folder.sbv-f.expanded > header { box-shadow: inset 0 -2px 0 var(--ink); }
+.directory.sbv.sbv li.folder.sbv-f.sbv-last > header { background: #2E2A2C !important; color: #FFEBC4; box-shadow: inset 3px 0 0 var(--cx-or); }
+.directory.sbv.sbv li.folder.sbv-f.sbv-last.expanded > header { box-shadow: inset 3px 0 0 var(--cx-or), inset 0 -2px 0 var(--ink); }
+.directory.sbv.sbv :is(li.folder.sbv-f > header, .sbv-gb):focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+/* créer : par-dessus le compteur, sans décaler le nom ; toujours là au doigt */
+.directory.sbv.sbv li.folder.sbv-f > header .create-button { background: #242F43 !important; color: var(--cx-tx); }
+.directory.sbv.sbv li.folder.sbv-f > header:is(:focus-visible, :has(:focus-visible)) .create-button { opacity: 1; pointer-events: auto; }
+@media (hover: hover) { .directory.sbv.sbv.sbv-gm li.folder.sbv-f > header:is(:hover, :focus-visible, :has(:focus-visible)) .sbj-n { opacity: 0; } }
+/* groupes */
+.directory.sbv li.sbv-g { list-style: none; margin: 0; padding: 0; }
+.directory.sbv .sbv-gb { display: flex; align-items: center; gap: 9px; width: 100%; height: auto; min-height: 32px; margin: 0; padding: 7px 6px 5px; background: none; border: 0; box-shadow: none; color: var(--cx-or); font: 700 13px/1.4 'Cinzel', Georgia, serif; letter-spacing: .06em; text-align: left; cursor: pointer; }
+.directory.sbv .sbv-gb::before { content: ''; flex: 0 0 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+.directory.sbv .sbv-gb[aria-expanded="false"]::before { transform: rotate(-45deg); }
+.directory.sbv .sbv-gb::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, #685437, #2C3041); }
+.directory.sbv:not(.sbv-search) li.sbv-off { display: none !important; }
+.directory.sbv.sbv-search li.sbv-g { display: none; }
+@media (hover: none) {
+  .directory.sbv.sbv-use { --cx-h: 44px; } .directory.sbv .sbv-gb { min-height: 44px; }
+  .directory.sbv.sbv.sbv-gm li.folder.sbv-f > header { padding-right: 62px; }
+  .directory.sbv.sbv li.folder.sbv-f > header .create-button { opacity: 1; pointer-events: auto; width: 28px; height: 36px; }
+  .directory.sbv.sbv li.folder.sbv-f > header .create-button.create-folder { right: 33px; }
+}
+
+/* sous-dossiers : même codex, plus fins, icône de la couleur du dossier parent */
+.directory.sbv.sbv ol.subdirectory li.folder > header { height: auto !important; min-height: 34px; margin: 0 0 3px; padding: 3px 8px; gap: 8px; background: var(--cx-row) !important; border: 0; border-radius: 5px; box-shadow: none; filter: none; color: var(--cx-tx); text-shadow: none; }
+.directory.sbv.sbv ol.subdirectory li.folder > header:hover { background: #242F43 !important; }
+.directory.sbv.sbv ol.subdirectory li.folder.expanded > header { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--ink, #B9C3D6) 60%, transparent); }
+.directory.sbv.sbv ol.subdirectory li.folder > header > :is(.sbfr, .sbm-wm, .sbm-bg), .directory.sbv.sbv ol.subdirectory li.folder > header::after { display: none; }
+.directory.sbv.sbv ol.subdirectory li.folder > header > i { color: var(--ink, #B9C3D6); font-size: 13px; text-shadow: none; }
+.directory.sbv.sbv ol.subdirectory li.folder > header .folder-name { font: 500 14px/1.2 system-ui, 'Segoe UI', sans-serif !important; letter-spacing: 0; }
+.directory.sbv.sbv ol.subdirectory li.folder > header .sbj-n { border: 0; background: none; padding: 0; font: 500 12px/1.4 system-ui, 'Segoe UI', sans-serif; color: var(--cx-n); opacity: 1; }
+.directory.sbv.sbv li.folder > ol.subdirectory { background: linear-gradient(180deg, color-mix(in srgb, var(--ink, #B9C3D6) 60%, transparent), transparent) 0 0 / 1px 100% no-repeat; }
+/* fenêtre « Groupe, nom court et icône » */
+.sbv-dlg .sbv-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 4px; margin-top: 8px; }
+.sbv-dlg .sbv-icons label { display: grid; place-items: center; height: 36px; border-radius: 6px; background: #141D2E; color: #B9C3D6; cursor: pointer; }
+.sbv-dlg .sbv-icons input { position: absolute; opacity: 0; pointer-events: none; }
+.sbv-dlg .sbv-icons label:has(input:checked) { background: #473827; color: #F3CB86; box-shadow: inset 0 0 0 1px #8F734B; }
+.sbv-dlg .sbv-icons label:has(input:focus-visible) { outline: 2px solid #fff; }
+
+/* bandeaux collés en haut pendant le défilement : les sous-dossiers se posent sous le dossier, plus haut que les 36 px de Foundry */
+.directory.sbv.sbv li.folder[data-folder-depth="2"] > header { top: 43px; } .directory.sbv.sbv li.folder[data-folder-depth="3"] > header { top: 77px; } .directory.sbv.sbv li.folder[data-folder-depth="4"] > header { top: 111px; }
+/* Playlists : mêmes lignes ; les images et cadres d'habillage se taisent, l'icône et la couleur choisies restent */
+.directory.sbv.sbv.sbm li.folder > header.sbm-fcard, .directory.sbv.sbv.sbm li.playlist > header.sbm-pcard { background: var(--cx-row) !important; border: 0 !important; color: var(--cx-tx) !important; text-shadow: none; letter-spacing: 0; }
+.directory.sbv.sbv.sbm li.folder > header.sbm-fcard:hover, .directory.sbv.sbv.sbm li.playlist > header.sbm-pcard:hover { background: #242F43 !important; }
+.directory.sbv.sbv.sbm li.folder.sbv-last > header.sbm-fcard { background: #2E2A2C !important; color: #FFEBC4 !important; }
+.directory.sbv.sbv.sbm li.folder.sbv-f > header.sbm-fcard .folder-name { grid-template-columns: minmax(0, 1fr); }
+.directory.sbv.sbv.sbm ol.subdirectory li.folder > header.sbm-fcard .sbm-ic, .directory.sbv.sbv.sbm li.playlist > header.sbm-pcard .sbm-ic { color: color-mix(in oklab, var(--sbm-accent, #B9C3D6) 55%, #e6ecfa); text-shadow: none; }
+.directory.sbv.sbv.sbm .sbm-meta b { min-width: 0; padding: 0; border: 0; background: none; font: 500 12px/1.4 system-ui, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; color: var(--cx-n); }
+.directory.sbv.sbv.sbm li.playlist > header.sbm-pcard { min-height: 36px; margin: 0 0 3px; padding: 2px 6px; border-radius: 5px; }
+.directory.sbv.sbv.sbm li.playlist > header.sbm-pcard > :is(.sbm-bg, .sbm-wm, .sbfr) { display: none; }
+.directory.sbv.sbv.sbm li.playlist > header.sbm-pcard .playlist-name { font-weight: 500; color: var(--cx-tx); }
+.directory.sbv.sbv.sbm li.playlist.playing > header.sbm-pcard { box-shadow: inset 3px 0 0 var(--cx-or); }
+.directory.sbv.sbv.sbm > .sbm-bar { background: var(--cx-bg); }
+.directory.sbv.sbv.sbm .sbm-card::before, .directory.sbv.sbv.sbm .sbm-card::after { display: none; }
+.directory.sbv.sbv.sbm li.playlist { border-top: 0; border-bottom: 0; }
+.directory.sbv.sbv.sbm li.playlist > header.sbm-pcard .playlist-name { font: 500 13.5px/1.2 system-ui, 'Segoe UI', sans-serif; }
+.directory.sbv.sbv.sbm li.folder > header .create-button { position: absolute; top: 50%; translate: 0 -50%; right: 4px; width: 24px; min-width: 24px; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 5px; opacity: 0; pointer-events: none; z-index: 2; }
+.directory.sbv.sbv.sbm li.folder > header .create-button.create-folder { right: 30px; }
+.directory.sbv.sbv.sbm li.folder > header:is(:hover, :focus-visible, :has(:focus-visible)) .create-button { opacity: 1; pointer-events: auto; }
+@media (hover: hover) { .directory.sbv.sbv.sbm.sbv-gm li.folder > header:is(:hover, :focus-visible, :has(:focus-visible)) .sbm-meta { padding-right: 52px; } }
+@media (hover: none) { .directory.sbv.sbv.sbm li.folder > header { padding-right: 62px; } .directory.sbv.sbv.sbm li.folder > header .create-button { opacity: 1; pointer-events: auto; } }
+/* entrées : même écriture que les dossiers */
+.directory.sbv.sbv:not(.sbm) li.directory-item.entry .entry-name { font: 400 13.5px/1.25 system-ui, 'Segoe UI', sans-serif; }

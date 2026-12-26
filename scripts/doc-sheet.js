@@ -4,6 +4,7 @@
    Les données restent des pages Foundry normales (Image / Description / Notes du MJ), lisibles aussi avec la fiche d'origine. */
 import { POS_LIST } from './journal.js';
 import { forgetThumb, bust } from './lazy.js';
+import { editorHTML, editorValue, bindEditors, bindPops, loadFontsIn } from './rich-editor.js';
 const ID = 'sidebar-manhwa';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const PAGES = { img: 'Image', desc: 'Description', gm: 'Notes du MJ' };
@@ -15,8 +16,88 @@ const dimOf = e => { const d = Number(e.getFlag(ID, 'bgDim')); return Number.isF
 /* esthétique de la fiche (1.19) : Manhwa (sombre) ou Roll20 (claire et plate) ; « auto » suit le mode des dossiers de la barre latérale */
 export const DOC_STYLES = { auto: 'Comme la barre latérale (Roll20 si les dossiers sont en « Full Roll20 »)', manhwa: 'Manhwa (sombre, fonds au choix)', roll20: 'Roll20 (claire et plate)' };
 const docStyle = () => { const v = game.settings.get(ID, 'docStyle') || 'auto'; return v === 'auto' ? (game.settings.get(ID, 'jFolderMode') === 'roll20' ? 'roll20' : 'manhwa') : v; };
+/* un modèle change : seules les fiches en LECTURE sont redessinées (une fiche en cours de modification perdrait le texte saisi) */
+const refreshViews = () => { for (const a of foundry.applications.instances.values()) if (a instanceof RollDocSheet && !a.editing) a.render(); };
 export const refreshDocSheets = () => { for (const a of foundry.applications.instances.values()) if (a instanceof RollDocSheet) a.render(); };
-const bgOf = e => { const b = e.getFlag(ID, 'bg'); return BACKGROUNDS[b] ? b : (game.settings.get(ID, 'docBg') || 'nuit'); };
+
+/* ═══ 1.36 / 1.37 : APPARENCE D'UN HANDOUT ═══
+ * 1.37 : plus de bouton « Apparence ». Le TEXTE se met en forme dans l'éditeur (rich-editor.js) ; ce qui touche la fiche entière est dans « Paramètres ».
+ * Drapeau « look » du journal (objet) : couleur d'accent, lettrine, séparateurs, citations, bordure de page, colonnes, filigrane, tampon,
+ * et l'image (hauteur, largeur, cadre, arrondi, recadrage)
+ * — l'image reste À SA PLACE (en haut, centrée) : seuls sa taille, son cadre et son recadrage changent.
+ * Fond : les 8 fonds d'origine + 9 thèmes de page (clé « p-… », mêmes teintes que le Background de la fiche, recopiées ici).
+ * Modèles (réglage monde « docLooks ») : un style enregistré, appliqué d'un clic ; « docLookKinds » = modèle par défaut d'un type.
+ * Un handout sans style à lui suit le modèle de son type ; il ne prend un style à lui que si on change quelque chose. */
+export const PAGE_THEMES = { sheet: ['Fiche (sombre)', '#131d40', '#ffd070'], night: ['Nuit étoilée', '#0b1030', '#9fd2ff'], neon: ['Néon', '#070912', '#38e0ff'], grimoire: ['Grimoire', '#22100f', '#e0a050'], ash: ['Cendre', '#1c1c1f', '#c9c9d2'], jade: ['Jade', '#0c1f1a', '#5ee0a8'], parchment: ['Parchemin', '#efe1c0', '#8a3b12'], ivory: ['Ivoire', '#f6f1e6', '#2c4a7a'], sepia: ['Sépia', '#e2cfa6', '#5a3416'] };
+const LK = {
+  hr: { line: 'Trait fin', fade: 'Trait fondu', diamond: 'Losange', stars: 'Trois étoiles', double: 'Double trait' },
+  quote: { bar: 'Barre à gauche', box: 'Encadré', marks: 'Guillemets', plain: 'Simple retrait' },
+  border: { none: 'Aucune', line: 'Filet', double: 'Double filet', corners: 'Coins' },
+  cols: { 1: 'Une colonne', 2: 'Deux colonnes' },
+  imgFrame: { line: 'Trait fin', none: 'Aucun', shadow: 'Ombre portée', glow: "Lueur de la couleur d'accent", double: 'Double trait' },
+  imgFit: { contain: 'Image entière', cover: 'Recadrée (remplit le cadre)' },
+  imgPos: { center: 'Centre', top: 'Haut', bottom: 'Bas', left: 'Gauche', right: 'Droite' }
+};
+/* 1.37 : la mise en forme du TEXTE (polices, tailles, couleurs, dégradés) n'est plus ici : elle se fait dans l'éditeur, au fil de la sélection.
+   « look » ne garde que ce qui touche la fiche entière et l'image ; il se règle dans « Paramètres ». */
+const LOOK_DEF = { acc: '', dropcap: false, hr: 'line', quote: 'bar', border: 'none', cols: '1', mark: '', stamp: '', imgH: 420, imgW: 100, imgFrame: 'line', imgR: 6, imgFit: 'contain', imgPos: 'center' };
+const LK_NUM = { imgH: [120, 900, 10, ' px'], imgW: [30, 100, 5, ' %'], imgR: [0, 40, 1, ' px'] };
+const LK_COL = ['acc'];
+const hexc = v => /^#[0-9a-f]{6}$/i.test(String(v || '')) ? v : '';
+const lum = h => { const n = parseInt(h.slice(1), 16); return (0.2126 * (n >> 16 & 255) + 0.7152 * (n >> 8 & 255) + 0.0722 * (n & 255)) / 255; };
+const tpls = () => { try { const t = game.settings.get(ID, 'docLooks'); return Array.isArray(t) ? t : []; } catch (e) { return []; } };
+const kindTpls = () => { try { return game.settings.get(ID, 'docLookKinds') || {}; } catch (e) { return {}; } };
+const tplOf = e => tpls().find(t => t.id === kindTpls()[e.getFlag(ID, 'kind') || '']) || null;
+const ownLook = e => { const l = e.getFlag(ID, 'look'); return l && typeof l === 'object' ? l : null; };
+export const lookOf = e => ({ ...LOOK_DEF, ...(ownLook(e) || tplOf(e)?.look || {}) });
+const validBg = b => !!BACKGROUNDS[b] || (String(b || '').startsWith('p-') && !!PAGE_THEMES[String(b).slice(2)]);
+const bgOf = e => { const t = !ownLook(e) && tplOf(e)?.look?.bg; if (validBg(t)) return t; const b = e.getFlag(ID, 'bg'); return validBg(b) ? b : (game.settings.get(ID, 'docBg') || 'nuit'); };
+/** pose l'apparence sur la fenêtre (variables et attributs lus par journal.css) */
+function applyLook(el, L, bg) {
+  const th = String(bg || '').startsWith('p-') ? PAGE_THEMES[String(bg).slice(2)] : null;
+  const set = (k, v) => { if (v) el.style.setProperty(k, v); else el.style.removeProperty(k); };
+  el.classList.toggle('sbd-light', !!th && lum(th[1]) > .55);
+  set('--sbd-page', th?.[1]); set('--sbd-acc', hexc(L.acc) || th?.[2] || '');
+  set('--sbd-imgh', `${Number(L.imgH) || 420}px`); set('--sbd-imgw', `${Number(L.imgW) || 100}%`); set('--sbd-imgr', `${Number(L.imgR) || 0}px`); set('--sbd-imgpos', L.imgPos in LK.imgPos ? L.imgPos : 'center');
+  for (const k of ['hr', 'quote', 'border', 'cols', 'imgFrame', 'imgFit']) el.dataset[`sbd${k[0].toUpperCase()}${k.slice(1)}`] = String(L[k]) in LK[k] ? String(L[k]) : LOOK_DEF[k];
+  el.classList.toggle('sbd-dc', !!L.dropcap);
+}
+function readLook(f) {
+  const v = n => f.querySelector(`[name="lk.${n}"]`); const L = {};
+  for (const k of Object.keys(LOOK_DEF)) { const el = v(k); if (!el) { L[k] = LOOK_DEF[k]; continue; }
+    if (LK_COL.includes(k)) L[k] = f.querySelector(`[name="lka.${k}"]`)?.checked ? '' : (hexc(el.value) || '');
+    else if (el.type === 'checkbox') L[k] = el.checked; else if (k in LK_NUM) L[k] = Number(el.value); else L[k] = el.value.trim(); }
+  return L;
+}
+function fillLook(f, L) {
+  for (const k of Object.keys(LOOK_DEF)) { const el = f.querySelector(`[name="lk.${k}"]`); if (!el) continue; const val = L[k] ?? LOOK_DEF[k];
+    if (LK_COL.includes(k)) { const a = f.querySelector(`[name="lka.${k}"]`); if (a) a.checked = !hexc(val); if (hexc(val)) el.value = val; }
+    else if (el.type === 'checkbox') el.checked = !!val; else el.value = String(val);
+    if (k in LK_NUM) { const o = el.closest('label')?.querySelector('b'); if (o) o.textContent = `${val}${LK_NUM[k][3]}`; } }
+}
+/** champs d'apparence rangés dans « Paramètres » : { page, image } */
+function lookParts(e) {
+  const L = lookOf(e); const kind = kinds().find(k => k.key === e.getFlag(ID, 'kind')); const T = tpls(); const gm = game.user.isGM;
+  const sel = (k, label) => `<label class="grow">${label}<select name="lk.${k}">${Object.entries(LK[k]).map(([a, b]) => `<option value="${a}"${String(L[k]) === a ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select></label>`;
+  const num = (k, label) => { const [mn, mx, st, u] = LK_NUM[k]; return `<label class="grow">${label} <b>${L[k]}${u}</b><input type="range" name="lk.${k}" min="${mn}" max="${mx}" step="${st}" value="${L[k]}"></label>`; };
+  const col = (k, label, auto) => `<label class="grow sbd-col">${label}<span class="sbd-inline"><input type="color" name="lk.${k}" value="${hexc(L[k]) || '#ffd070'}"><label class="sbd-auto"><input type="checkbox" name="lka.${k}"${hexc(L[k]) ? '' : ' checked'}> ${auto}</label></span></label>`;
+  const txt = (k, label, ph) => `<label class="grow">${label}<input type="text" name="lk.${k}" value="${esc(L[k] || '')}" placeholder="${esc(ph)}" maxlength="40"></label>`;
+  return { page: `<div class="sbd-look">
+      <h5><i class="fa-solid fa-scroll"></i> Apparence de la fiche</h5>
+      <div class="sbd-row">${col('acc', "Couleur d'accent (traits, citations, tampon)", 'selon le fond')}${sel('border', 'Bordure de page')}</div>
+      <div class="sbd-row">${sel('quote', 'Citations')}${sel('cols', 'Colonnes')}</div>
+      <div class="sbd-row">${txt('mark', 'Filigrane', 'ex. : CONFIDENTIEL')}${txt('stamp', 'Tampon en bas de page', 'ex. : Lu et approuvé')}</div>
+      <div class="sbd-row"><label class="grow sbd-auto wide"><input type="checkbox" name="lk.dropcap"${L.dropcap ? ' checked' : ''}> Lettrine au premier paragraphe</label></div>
+      <div class="sbd-row sbd-tplrow"><label class="grow">Modèle d'apparence<select name="tpl"><option value="">—</option>${T.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label><button type="button" data-act="tplApply"><i class="fa-solid fa-wand-magic-sparkles"></i> Appliquer</button>${gm ? `<button type="button" data-act="tplSave"><i class="fa-solid fa-floppy-disk"></i> Enregistrer comme modèle</button><button type="button" data-act="tplDel" class="danger"><i class="fa-solid fa-trash"></i></button>` : ''}</div>
+      ${gm && kind ? `<label class="sbd-auto wide"><input type="checkbox" name="tplKind"> Le modèle choisi devient l'apparence par défaut du type « ${esc(kind.name)} »</label>` : ''}
+    </div>`,
+    image: `<div class="sbd-look">
+      <h5><i class="fa-solid fa-image"></i> Réglages de l'image <small>(elle reste à sa place)</small></h5>
+      <div class="sbd-row">${num('imgH', 'Hauteur maximale')}${num('imgW', 'Largeur maximale')}</div>
+      <div class="sbd-row">${sel('imgFrame', 'Cadre')}${num('imgR', 'Arrondi')}</div>
+      <div class="sbd-row">${sel('imgFit', 'Recadrage')}${sel('imgPos', 'Partie gardée (si recadrée)')}</div>
+    </div>` };
+}
 
 const { DocumentSheetV2 } = foundry.applications.api;
 const FP = () => foundry.applications?.apps?.FilePicker?.implementation ?? FilePicker;
@@ -37,6 +118,9 @@ export class RollDocSheet extends DocumentSheetV2 {
     this.editing = false; return super.close(options);
   }
   _onRender(context, options) { super._onRender?.(context, options); const b = bgOf(this.entry); this.element.dataset.sbdBg = b; this.element.classList.toggle('sbd-r20', docStyle() === 'roll20'); const img = this.page('img')?.src || ''; this.element.style.setProperty('--sbd-img', img ? `url("${bust(img).replace(/"/g, '%22')}")` : 'none'); this.element.style.setProperty('--sbd-dim', String(dimOf(this.entry) / 100));
+    applyLook(this.element, lookOf(this.entry), b);
+    /* blocs secrets : le propriétaire les révèle ou les cache aux joueurs d'un clic */
+    if (!this.editing && this.canEdit) for (const sec of this.element.querySelectorAll('.sbd-text:not(.gm) section.secret[id]')) { const on = sec.classList.contains('revealed'); const a = document.createElement('a'); a.className = `sbd-secbtn${on ? ' on' : ''}`; a.dataset.act = 'secret'; a.dataset.sid = sec.id; a.innerHTML = `<i class="fa-solid ${on ? 'fa-eye' : 'fa-eye-slash'}"></i> ${on ? 'Visible des joueurs' : 'Caché aux joueurs'}`; sec.prepend(a); }
     const hd = this.element.querySelector(':scope > .window-header'); if (hd) { hd.querySelector('.sbd-hctl')?.remove(); const s = document.createElement('span'); s.className = 'sbd-hctl'; s.innerHTML = this._head || ''; s.addEventListener('click', ev => { const a = ev.target.closest('[data-act]'); if (!a) return; ev.preventDefault(); ev.stopPropagation(); this.#act(a.dataset.act, a); }); s.addEventListener('pointerdown', ev => ev.stopPropagation()); const ctl = hd.querySelector('.header-control'); hd.insertBefore(s, ctl || null); } }
 
   async _renderHTML() {
@@ -47,20 +131,23 @@ export class RollDocSheet extends DocumentSheetV2 {
     const kind = kinds().find(k => k.key === e.getFlag(ID, 'kind'));
     const tags = (e.getFlag(ID, 'tags') || []);
     if (this.editing && this.canEdit) { this._head = `<span class="sbd-editing"><i class="fa-solid fa-pen"></i> Modification</span>`; return this.#editHTML(e, img, desc, notes, kind, tags); }
+    loadFontsIn(desc); if (gm) loadFontsIn(notes);
     const [descH, notesH] = await Promise.all([enrich(desc, { secrets: e.isOwner, relativeTo: e }), gm ? enrich(notes, { secrets: true, relativeTo: e }) : '']);
     const shared = (e.ownership?.default ?? 0) >= L().OBSERVER || game.users.some(u => !u.isGM && (e.ownership?.[u.id] ?? 0) >= L().OBSERVER);
     /* plus de seconde barre : type, visibilité et boutons vont dans l'en-tête de la fenêtre (voir _onRender) */
-    this._head = `${kind ? `<span class="sbd-kind" style="--c:${esc(kind.color)}"><i class="fa-solid ${esc(kind.icon)}"></i>${esc(kind.name)}</span>` : ''}${gm ? `<i class="fa-solid ${shared ? 'fa-eye' : 'fa-eye-slash'} sbd-vis" data-tooltip="${shared ? 'Visible des joueurs' : 'MJ seulement'}"></i>` : ''}${gm ? `<button type="button" data-act="show" data-tooltip="Montrer aux joueurs"><i class="fa-solid fa-share"></i><span>Montrer</span></button>` : ''}${this.canEdit ? `<button type="button" data-act="edit" data-tooltip="Modifier"><i class="fa-solid fa-pen"></i><span>Modifier</span></button>` : ''}`;
-    return `<div class="sbd">
+    this._head = `${kind ? `<span class="sbd-kind" style="--c:${esc(kind.color)}"><i class="fa-solid ${esc(kind.icon)}"></i>${esc(kind.name)}</span>` : ''}${gm ? `<i class="fa-solid ${shared ? 'fa-eye' : 'fa-eye-slash'} sbd-vis"></i>` : ''}${gm ? `<button type="button" data-act="show"><i class="fa-solid fa-share"></i><span>Montrer</span></button>` : ''}${this.canEdit ? `<button type="button" data-act="edit"><i class="fa-solid fa-pen"></i><span>Modifier</span></button>` : ''}`;
+    const LV = lookOf(e);
+    return `<div class="sbd">${LV.mark ? `<div class="sbd-mark"><span>${esc(LV.mark)}</span></div>` : ''}
       ${tags.length ? `<div class="sbd-tags">${tags.map(t => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
       <section class="sbd-body">
-        ${img ? `<figure class="sbd-img"><img src="${esc(bust(img))}" data-act="zoom">${this.canEdit ? `<a class="sbd-imgchg" data-act="pickimg" data-tooltip="Changer l'image"><i class="fa-solid fa-image"></i></a>` : ''}</figure>` : ''}
+        ${img ? `<figure class="sbd-img"><img src="${esc(bust(img))}" data-act="zoom">${this.canEdit ? `<a class="sbd-imgchg" data-act="pickimg"><i class="fa-solid fa-image"></i></a>` : ''}</figure>` : ''}
         <div class="sbd-text">${descH || '<p class="sbd-empty">—</p>'}</div>
+        ${LV.stamp ? `<div class="sbd-stamp">${esc(LV.stamp)}</div>` : ''}
         ${gm ? `<h3 class="sbd-gmh"><i class="fa-solid fa-user-secret"></i> Notes du MJ <small>(visibles uniquement par le MJ)</small></h3><div class="sbd-text gm">${notesH || '<p class="sbd-empty">—</p>'}</div>` : ''}
       </section></div>`;
   }
   #editHTML(e, img, desc, notes, kind, tags) {
-    const players = game.users.filter(u => !u.isGM);
+    const players = game.users.filter(u => !u.isGM); const LP = lookParts(e); loadFontsIn(desc); loadFontsIn(notes);
     const own = e.ownership || {}; const lvl = L();
     const sees = u => (own[u.id] ?? -1) >= lvl.OBSERVER || (own.default ?? 0) >= lvl.OBSERVER;
     const edits = u => (own[u.id] ?? -1) >= lvl.OWNER || (own.default ?? 0) >= lvl.OWNER;
@@ -70,24 +157,33 @@ export class RollDocSheet extends DocumentSheetV2 {
     const nSee = players.filter(sees).length, nEdit = players.filter(edits).length;
     const sum = [(own.default ?? 0) >= lvl.OBSERVER ? 'visible de tous' : nSee ? `visible de ${nSee} joueur${nSee > 1 ? 's' : ''}` : 'MJ seulement', (own.default ?? 0) >= lvl.OWNER ? 'modifiable par tous' : nEdit ? `modifiable par ${nEdit}` : '', kind ? kind.name : '', tags.length ? `${tags.length} tag${tags.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
     return `<div class="sbd editing"><div class="sbd-form">
-      <div class="sbd-namerow"><label class="grow">Nom<input type="text" name="name" value="${esc(e.name)}"></label><button type="button" class="sbd-setbtn${this._setOpen ? ' on' : ''}" data-act="settings" data-tooltip="Paramètres : permissions, type, tags, fond, image"><i class="fa-solid fa-gear"></i><span>Paramètres</span></button></div>
+      <div class="sbd-namerow"><b class="grow sbd-ttl">${esc(e.name)}</b><button type="button" class="sbd-setbtn${this._setOpen ? ' on' : ''}" data-act="settings"><i class="fa-solid fa-gear"></i><span>Paramètres</span></button></div>
       <div class="sbd-setsum${this._setOpen ? ' off' : ''}" data-act="settings"><i class="fa-solid fa-sliders"></i> ${esc(sum)}</div>
       <div class="sbd-set${this._setOpen ? '' : ' off'}">
+      <label>Titre<input type="text" name="name" value="${esc(e.name)}"></label>
       <div class="sbd-field"><span>Dans le journal des joueurs</span><div class="sbd-chips"><label class="sbd-chip all"><input type="checkbox" name="seeAll"${(own.default ?? 0) >= lvl.OBSERVER ? ' checked' : ''}><span>Tous les joueurs</span></label>${chips('see', sees)}</div></div>
       <div class="sbd-field"><span>Peut être modifié par</span><div class="sbd-chips"><label class="sbd-chip all"><input type="checkbox" name="editAll"${(own.default ?? 0) >= lvl.OWNER ? ' checked' : ''}><span>Tous les joueurs</span></label>${chips('edit', edits)}</div></div>
       <div class="sbd-row"><label>Type<select name="kind">${kindOpts}</select></label><label class="grow">Tags<input type="text" name="tags" value="${esc(tags.join(', '))}" placeholder="séparés par des virgules"></label></div>
-      <div class="sbd-row sbd-bgrow"><label class="grow">Fond de la fiche<select name="bg">${Object.entries(BACKGROUNDS).map(([k, v]) => `<option value="${k}"${bgOf(e) === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label><label class="grow sbd-dim${bgOf(e) === 'image' ? '' : ' off'}">Assombrissement <b>${dimOf(e)} %</b><input type="range" name="bgDim" min="0" max="95" step="5" value="${dimOf(e)}"></label></div>
-      <label>Image<span class="sbd-inline"><input type="text" name="img" value="${esc(img)}"><button type="button" data-act="browse"><i class="fa-solid fa-folder-open"></i></button><button type="button" data-act="clearimg" title="Retirer l'image"><i class="fa-solid fa-xmark"></i></button></span></label><label>Cadrage de la vignette (barre latérale)<select name="thumbPos">${POS_LIST.map(([k, l]) => `<option value="${k}"${(e.getFlag(ID, 'thumbPos') || 'center') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="sbd-row sbd-bgrow"><label class="grow">Fond de la fiche<select name="bg"><optgroup label="Fonds">${Object.entries(BACKGROUNDS).map(([k, v]) => `<option value="${k}"${bgOf(e) === k ? ' selected' : ''}>${v}</option>`).join('')}</optgroup><optgroup label="Pages">${Object.entries(PAGE_THEMES).map(([k, v]) => `<option value="p-${k}"${bgOf(e) === `p-${k}` ? ' selected' : ''}>${esc(v[0])}</option>`).join('')}</optgroup></select></label><label class="grow sbd-dim${bgOf(e) === 'image' ? '' : ' off'}">Assombrissement <b>${dimOf(e)} %</b><input type="range" name="bgDim" min="0" max="95" step="5" value="${dimOf(e)}"></label></div>
+      ${LP.page}
+      <label>Image<span class="sbd-inline"><input type="text" name="img" value="${esc(img)}"><button type="button" data-act="browse"><i class="fa-solid fa-folder-open"></i></button><button type="button" data-act="clearimg"><i class="fa-solid fa-xmark"></i></button></span></label><label>Cadrage de la vignette (barre latérale)<select name="thumbPos">${POS_LIST.map(([k, l]) => `<option value="${k}"${(e.getFlag(ID, 'thumbPos') || 'center') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${LP.image}
       </div>
       <figure class="sbd-img small${img ? '' : ' empty'}" data-act="browse">${img ? `<img src="${esc(bust(img))}">` : `<i class="fa-solid fa-image"></i><span>Cliquer pour choisir une image</span>`}</figure>
-      <label>Description &amp; notes</label><prose-mirror name="desc" class="sbd-pm" value="${esc(desc)}">${desc}</prose-mirror>
-      ${game.user.isGM ? `<label>Notes du MJ <small>(visibles uniquement par le MJ)</small></label><prose-mirror name="gm" class="sbd-pm" value="${esc(notes)}">${notes}</prose-mirror>` : ''}
+      <label>Description &amp; notes</label>${editorHTML('desc', desc, { secret: game.user.isGM, ph: 'Écris ici le texte du handout…' })}
+      ${game.user.isGM ? `<label>Notes du MJ <small>(visibles uniquement par le MJ)</small></label>${editorHTML('gm', notes, { ph: 'Notes pour toi seul…' })}` : ''}
       <footer class="sbd-foot">
         <span class="left">${game.user.isGM ? `<button type="button" data-act="duplicate"><i class="fa-solid fa-copy"></i> Dupliquer</button><button type="button" data-act="archive"><i class="fa-solid fa-box-archive"></i> Archiver</button>` : ''}<button type="button" data-act="delete" class="danger"><i class="fa-solid fa-trash"></i> Supprimer le document</button></span>
         <span class="right"><button type="button" data-act="save" class="primary"><i class="fa-solid fa-check"></i> Enregistrer</button><button type="button" data-act="cancel">Annuler</button></span>
       </footer></div></div>`;
   }
-  _replaceHTML(r, c) { c.innerHTML = r; globalThis.MANHWA?.pickers?.bind(c); this.#grips(c); if (!c.dataset.sbdBound) { c.dataset.sbdBound = '1'; c.addEventListener('click', ev => { const a = ev.target.closest('[data-act]'); if (!a) return; if (a.tagName !== 'IMG') ev.preventDefault(); this.#act(a.dataset.act, a); });
+  _replaceHTML(r, c) { c.innerHTML = r; globalThis.MANHWA?.pickers?.bind(c); bindEditors(c); bindPops(c); this.#grips(c); { const f0 = c.querySelector('.sbd-form'); this._look0 = f0 ? JSON.stringify([readLook(f0), f0.querySelector('[name="bg"]')?.value || '']) : null; } if (!c.dataset.sbdBound) { c.dataset.sbdBound = '1'; c.addEventListener('click', ev => { const a = ev.target.closest('[data-act]'); if (!a) return; if (a.tagName !== 'IMG') ev.preventDefault(); this.#act(a.dataset.act, a); });
+      const live = ev => { const n = ev.target.name || ''; if (!/^(lk\.|lka\.|bg$)/.test(n)) return; const f = this.element.querySelector('.sbd-form'); if (!f) return;
+        if (n.startsWith('lk.') && LK_COL.includes(n.slice(3)) && ev.type === 'input') { const a = f.querySelector(`[name="lka.${n.slice(3)}"]`); if (a) a.checked = false; }
+        if (n.startsWith('lk.') && n.slice(3) in LK_NUM) { const o = ev.target.closest('label')?.querySelector('b'); if (o) o.textContent = `${ev.target.value}${LK_NUM[n.slice(3)][3]}`; }
+        applyLook(this.element, readLook(f), f.querySelector('[name="bg"]')?.value); };
+      c.addEventListener('input', live); c.addEventListener('change', live);
+      c.addEventListener('input', ev => { if (ev.target.name === 'name') { const t = this.element.querySelector('.sbd-ttl'); if (t) t.textContent = ev.target.value; } });
       c.addEventListener('change', ev => { if (ev.target.name === 'bg') { this.element.dataset.sbdBg = ev.target.value; this.element.querySelector('.sbd-dim')?.classList.toggle('off', ev.target.value !== 'image'); } });
       c.addEventListener('input', ev => { if (ev.target.name === 'bgDim') { this.element.style.setProperty('--sbd-dim', String(ev.target.value / 100)); ev.target.previousElementSibling.textContent = `${ev.target.value} %`; } });
       /* bouton « enregistrer » (disquette) de l'éditeur de texte : l'élément <prose-mirror> émet un événement « save » */
@@ -95,16 +191,28 @@ export class RollDocSheet extends DocumentSheetV2 {
 
   /* éditeurs de texte redimensionnables (comme Roll20) : poignée à glisser sous l'éditeur, hauteur retenue */
   #grips(c) {
-    for (const pm of c.querySelectorAll('prose-mirror.sbd-pm')) { const n = pm.getAttribute('name'); const key = `sbd-pmh-${n}`; let h = 0; try { h = Number(localStorage.getItem(key)) || 0; } catch (e) {} if (h) pm.style.height = `${h}px`;
-      const g = document.createElement('div'); g.className = 'sbd-grip'; g.innerHTML = `<span class="bar" data-tooltip="Glisser pour agrandir"></span>`;   /* 1.19 : plus de plein écran (il cassait la fiche) */ pm.after(g);
+    for (const pm of c.querySelectorAll('prose-mirror.sbd-pm')) { const n = pm.getAttribute('name'); const key = `sbd-pmh-${n}`; let h = 0; try { h = Number(localStorage.getItem(key)) || 0; } catch (e) { console.debug("sidebar-manhwa", e); } if (h) pm.style.height = `${h}px`;
+      const g = document.createElement('div'); g.className = 'sbd-grip'; g.innerHTML = `<span class="bar"></span>`;   /* 1.19 : plus de plein écran (il cassait la fiche) */ pm.after(g);
       g.querySelector('.bar').addEventListener('pointerdown', ev => { ev.preventDefault(); const y0 = ev.clientY, h0 = pm.getBoundingClientRect().height; g.setPointerCapture(ev.pointerId); g.classList.add('drag');
-        const mv = e => { pm.style.height = `${Math.max(140, Math.min(2000, h0 + e.clientY - y0))}px`; }; const up = () => { g.classList.remove('drag'); g.removeEventListener('pointermove', mv); g.removeEventListener('pointerup', up); try { localStorage.setItem(key, String(Math.round(pm.getBoundingClientRect().height))); } catch (e) {} };
+        const mv = e => { pm.style.height = `${Math.max(140, Math.min(2000, h0 + e.clientY - y0))}px`; }; const up = () => { g.classList.remove('drag'); g.removeEventListener('pointermove', mv); g.removeEventListener('pointerup', up); try { localStorage.setItem(key, String(Math.round(pm.getBoundingClientRect().height))); } catch (e) { console.debug("sidebar-manhwa", e); } };
         g.addEventListener('pointermove', mv); g.addEventListener('pointerup', up); }); }
   }
   async #act(act, el) {
     const e = this.entry;
     switch (act) {
       case 'settings': { this._setOpen = !this._setOpen; const f = this.element.querySelector('.sbd-form'); f?.querySelector('.sbd-set')?.classList.toggle('off', !this._setOpen); f?.querySelector('.sbd-setsum')?.classList.toggle('off', this._setOpen); f?.querySelector('.sbd-setbtn')?.classList.toggle('on', this._setOpen); return; }   /* simple affichage : rien n'est perdu de ce qui est en cours de saisie */
+      case 'tplApply': { const f = this.element.querySelector('.sbd-form'); const t = tpls().find(x => x.id === f.querySelector('[name="tpl"]').value); if (!t) return ui.notifications.warn('Choisis un modèle dans la liste.');
+        fillLook(f, { ...LOOK_DEF, ...t.look }); const bgSel = f.querySelector('[name="bg"]'); if (validBg(t.look.bg)) { bgSel.value = t.look.bg; this.element.dataset.sbdBg = t.look.bg; f.querySelector('.sbd-dim')?.classList.toggle('off', t.look.bg !== 'image'); }
+        applyLook(this.element, readLook(f), bgSel.value); return; }
+      case 'tplSave': { if (!game.user.isGM) return; const f = this.element.querySelector('.sbd-form'); const cur = tpls().find(x => x.id === f.querySelector('[name="tpl"]').value);
+        const name = await foundry.applications.api.DialogV2.prompt({ window: { title: 'Enregistrer comme modèle' }, classes: ['sbm-dialog'], content: `<div class="sbm-panel"><label>Nom du modèle<input type="text" name="n" value="${esc(cur?.name || '')}" autofocus></label>${cur ? '<p class="sbm-note">Même nom = le modèle choisi est remplacé.</p>' : ''}</div>`, rejectClose: false, ok: { label: 'Enregistrer', callback: (ev, b) => b.form.elements.n.value.trim() } }).catch(() => null);
+        if (!name) return; const look = { ...readLook(f), bg: f.querySelector('[name="bg"]').value }; const list = tpls().slice(); const same = list.find(x => x.name === name);
+        const id = same?.id || foundry.utils.randomID(10); if (same) same.look = look; else list.push({ id, name, look }); await game.settings.set(ID, 'docLooks', list);
+        const selT = this.element.querySelector('[name="tpl"]'); if (selT) { if (!same) selT.insertAdjacentHTML('beforeend', `<option value="${id}">${esc(name)}</option>`); selT.value = id; } ui.notifications.info(`Modèle « ${name} » enregistré.`); return; }
+      case 'tplDel': { if (!game.user.isGM) return; const selT = this.element.querySelector('[name="tpl"]'); const t = tpls().find(x => x.id === selT.value); if (!t) return ui.notifications.warn('Choisis un modèle dans la liste.');
+        const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: 'Supprimer le modèle' }, classes: ['sbm-dialog'], content: `<p>Supprimer le modèle <b>${esc(t.name)}</b> ? Les handouts qui le suivaient reprennent le style d'origine.</p>` }); if (!ok) return;
+        await game.settings.set(ID, 'docLooks', tpls().filter(x => x.id !== t.id)); const kt = { ...kindTpls() }; for (const k of Object.keys(kt)) if (kt[k] === t.id) delete kt[k]; await game.settings.set(ID, 'docLookKinds', kt); selT.querySelector(`option[value="${t.id}"]`)?.remove(); selT.value = ''; return; }
+      case 'secret': { const pg = this.page('desc'); if (!pg || !this.canEdit) return; const doc = new DOMParser().parseFromString(`<div>${pg.text?.content || ''}</div>`, 'text/html'); const sec = doc.getElementById(el.dataset.sid); if (!sec) return; sec.classList.toggle('revealed'); await pg.update({ 'text.content': doc.body.firstElementChild.innerHTML }); return this.render(); }
       case 'edit': this.editing = true; return this.render();
       case 'cancel': this.editing = false; return this.render();
       case 'show': return showTo(e);
@@ -127,7 +235,7 @@ export class RollDocSheet extends DocumentSheetV2 {
     if (this._saving) return; this._saving = true; try {
     const e = this.entry; const f = this.element.querySelector('.sbd-form'); const v = n => f.querySelector(`[name="${n}"]`);
     const name = v('name').value.trim() || e.name; const img = v('img').value.trim();
-    const desc = v('desc')?.value ?? ''; const gmNotes = v('gm')?.value;
+    const desc = editorValue(f, 'desc') ?? ''; const gmNotes = editorValue(f, 'gm');
     const tags = v('tags').value.split(',').map(x => x.trim()).filter(Boolean); const kind = v('kind').value; const bg = v('bg')?.value || bgOf(e); const bgDim = Number(v('bgDim')?.value ?? dimOf(e));
     /* propriétés : défaut (tous) puis par joueur */
     const lvl = L(); const ownership = { ...(e.ownership || {}) };
@@ -135,17 +243,26 @@ export class RollDocSheet extends DocumentSheetV2 {
     ownership.default = editAll ? lvl.OWNER : seeAll ? lvl.OBSERVER : lvl.NONE;
     const picked = n => new Set([...f.querySelectorAll(`[name="${n}"]`)].filter(i => i.type === 'hidden' || i.checked).map(i => i.value));
     const pEdit = picked('edit'), pSee = picked('see');
-    for (const u of game.users.filter(x => !x.isGM)) { const ed = pEdit.has(u.id), se = pSee.has(u.id); const want = ed ? lvl.OWNER : se ? lvl.OBSERVER : null; if (want === null) delete ownership[u.id]; else ownership[u.id] = want; }
+    /* 1.33.1 : retirer un joueur = « -=id ». Un simple « delete » ne retirait rien : Foundry fusionne l'objet envoyé avec l'ancien,
+       la clé absente restait donc en place (les permissions retirées revenaient à l'enregistrement). */
+    const gone = [];
+    for (const u of game.users.filter(x => !x.isGM)) { const ed = pEdit.has(u.id), se = pSee.has(u.id); const want = ed ? lvl.OWNER : se ? lvl.OBSERVER : null;
+      if (want !== null) { ownership[u.id] = want; continue; } if (u.id in ownership) { delete ownership[u.id]; ownership[`-=${u.id}`] = null; gone.push(u.id); } }
     /* pages : image / description / notes du MJ */
     const creates = [], updates = [], deletes = [];
     const pImg = this.page('img'), pDesc = this.page('desc'), pGm = this.page('gm');
     if (img) { if (pImg) updates.push({ _id: pImg.id, src: img, name: PAGES.img, flags: { [ID]: { role: 'img' } } }); else creates.push({ name: PAGES.img, type: 'image', src: img, sort: 0, flags: { [ID]: { role: 'img' } } }); } else if (pImg) deletes.push(pImg.id);
     if (pDesc) updates.push({ _id: pDesc.id, 'text.content': desc, 'text.format': 1 }); else creates.push({ name: PAGES.desc, type: 'text', text: { format: 1, content: desc }, sort: 100000, flags: { [ID]: { role: 'desc' } } });
     if (gmNotes !== undefined) { if (pGm) updates.push({ _id: pGm.id, 'text.content': gmNotes, 'text.format': 1 }); else if (gmNotes.replace(/<[^>]+>/g, '').trim()) creates.push({ name: PAGES.gm, type: 'text', text: { format: 1, content: gmNotes }, sort: 200000, ownership: { default: lvl.NONE }, flags: { [ID]: { role: 'gm' } } }); }
+    /* un joueur retiré perd aussi les droits donnés page par page (sinon un lien direct vers la page l'ouvrait encore) ; les notes du MJ ne sont pas touchées */
+    if (gone.length) for (const pg of e.pages) { if (pg.id === pGm?.id || deletes.includes(pg.id)) continue; const own = pg.ownership || {}; const drop = gone.filter(id => id in own); if (!drop.length) continue; let u = updates.find(x => x._id === pg.id); if (!u) updates.push(u = { _id: pg.id }); for (const id of drop) u[`ownership.-=${id}`] = null; }
     if (deletes.length) await e.deleteEmbeddedDocuments('JournalEntryPage', deletes);
     if (updates.length) await e.updateEmbeddedDocuments('JournalEntryPage', updates);
     if (creates.length) await e.createEmbeddedDocuments('JournalEntryPage', creates);
-    await e.update({ name, ownership, [`flags.${ID}.tags`]: tags, [`flags.${ID}.kind`]: kind, [`flags.${ID}.doc`]: true, [`flags.${ID}.img`]: img, [`flags.${ID}.bg`]: bg, [`flags.${ID}.bgDim`]: bgDim, [`flags.${ID}.thumbPos`]: v('thumbPos')?.value || 'center' });
+    /* apparence : un handout qui suit le modèle de son type ne prend un style à lui que si quelque chose a changé */
+    const look = readLook(f); const sig = JSON.stringify([look, bg]); const follow = !ownLook(e) && !!tplOf(e) && sig === this._look0;
+    const tplId = v('tpl')?.value || ''; if (game.user.isGM && v('tplKind')?.checked && tplId && kind) await game.settings.set(ID, 'docLookKinds', { ...kindTpls(), [kind]: tplId });
+    await e.update({ name, ownership, [`flags.${ID}.tags`]: tags, [`flags.${ID}.kind`]: kind, [`flags.${ID}.doc`]: true, [`flags.${ID}.img`]: img, [`flags.${ID}.bgDim`]: bgDim, [`flags.${ID}.thumbPos`]: v('thumbPos')?.value || 'center', ...(follow ? {} : { [`flags.${ID}.bg`]: bg, [`flags.${ID}.look`]: look }) });
     if (quiet) return; if (stay) ui.notifications.info(`« ${name} » enregistré.`); else { this.editing = false; this.render(); }
     } finally { this._saving = false; }
   }
@@ -193,9 +310,11 @@ Hooks.on('createJournalEntry', (doc, options, userId) => { if (userId !== game.u
 
 Hooks.once('init', () => {
   game.settings.register(ID, 'docDefault', { name: 'Journal : nouveaux journaux en fiche « Document »', hint: 'Les journaux créés depuis l\'onglet (bouton Créer, « + » d\'un dossier) s\'ouvrent avec la fiche façon Roll20. Les journaux d\'autres modules (Calendaria…) ne sont pas touchés.', scope: 'world', config: true, type: Boolean, default: true });
+  game.settings.register(ID, 'docLooks', { scope: 'world', config: false, type: Array, default: [], onChange: () => refreshViews() });
+  game.settings.register(ID, 'docLookKinds', { scope: 'world', config: false, type: Object, default: {}, onChange: () => refreshViews() });
   game.settings.register(ID, 'docBg', { name: 'Journal : fond par défaut des fiches « Document »', hint: 'Chaque journal peut choisir le sien dans « Modifier ».', scope: 'world', config: true, type: String, choices: BACKGROUNDS, default: 'nuit', onChange: () => { for (const a of foundry.applications.instances.values()) if (a instanceof RollDocSheet) a.render(); } });
   game.settings.register(ID, 'docBgDim', { name: 'Journal : assombrissement par défaut du fond « image »', hint: 'En %, pour les fiches Document dont le fond est l\'image du journal. Chaque journal peut avoir le sien.', scope: 'world', config: true, type: Number, range: { min: 0, max: 95, step: 5 }, default: 65, onChange: () => { for (const a of foundry.applications.instances.values()) if (a instanceof RollDocSheet) a.render(); } });
-  game.settings.register(ID, 'docStyle', { name: 'Journal : esthétique des fiches « Document »', hint: 'Manhwa (sombre, fonds au choix), Roll20 (claire et plate, comme les handouts de Roll20), ou comme la barre latérale.', scope: 'client', config: true, type: String, choices: DOC_STYLES, default: 'auto', onChange: () => refreshDocSheets() });
+  game.settings.register(ID, 'docStyle', { name: 'Journal : esthétique des fiches « Document »', hint: 'Manhwa (sombre, fonds au choix), Roll20 (claire et plate, comme les handouts de Roll20), ou comme la barre latérale.', scope: 'user', config: true, type: String, choices: DOC_STYLES, default: 'auto', onChange: () => refreshDocSheets() });
   game.settings.registerMenu(ID, 'docConvert', { name: 'Journal : convertisseur Roll20', label: 'Convertir des journaux…', hint: 'Passe les journaux existants en fiche Document (image, description, notes du MJ) et répare ceux qui sont mal formés.', icon: 'fa-solid fa-wand-magic-sparkles', restricted: true, type: class extends foundry.applications.api.ApplicationV2 { static DEFAULT_OPTIONS = { id: 'sbd-convert-shim' }; async render() { await openConverter(); return this; } async _renderHTML() { return ''; } _replaceHTML() {} } });
   const DSC = foundry.applications?.apps?.DocumentSheetConfig ?? DocumentSheetConfig;
   DSC.registerSheet(JournalEntry, ID, RollDocSheet, { label: 'Document (façon Roll20)', makeDefault: false });

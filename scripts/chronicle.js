@@ -150,8 +150,8 @@ export async function chronHTML(d, { edit = false, rel = null } = {}) {
 /* ── accès : groupes (d'aventure et MJ) et joueurs ── */
 const ownersOfActor = uuid => { const a = fromUuidSync(uuid); return a ? game.users.filter(u => !u.isGM && a.testUserPermission(u, 'OWNER')).map(u => u.id) : []; };
 export function groupList() {
-  const out = []; try { for (const p of globalThis.MANHWA?.parties?.() || []) out.push({ id: `p:${p.id}`, name: p.name, color: p.color || '#7cc4ff', icon: 'fa-flag', users: [...new Set((p.members || []).flatMap(m => ownersOfActor(m.uuid)))] }); } catch (e) {}
-  try { for (const g of globalThis.MANHWA?.gmGroups?.list?.() || []) out.push({ id: `g:${g.id}`, name: g.name, color: g.color || '#ffc63d', icon: 'fa-crown', users: [...new Set([...(g.users || []), ...(g.actors || []).flatMap(ownersOfActor)])] }); } catch (e) {}
+  const out = []; try { for (const p of globalThis.MANHWA?.parties?.() || []) out.push({ id: `p:${p.id}`, name: p.name, color: p.color || '#7cc4ff', icon: 'fa-flag', users: [...new Set((p.members || []).flatMap(m => ownersOfActor(m.uuid)))] }); } catch (e) { console.debug("sidebar-manhwa", e); }
+  try { for (const g of globalThis.MANHWA?.gmGroups?.list?.() || []) out.push({ id: `g:${g.id}`, name: g.name, color: g.color || '#ffc63d', icon: 'fa-crown', users: [...new Set([...(g.users || []), ...(g.actors || []).flatMap(ownersOfActor)])] }); } catch (e) { console.debug("sidebar-manhwa", e); }
   return out;
 }
 /* 1.28 — groupe MJ (« univers ») d'une chronique : choisi, sinon celui de sa date Horlogia */
@@ -247,7 +247,7 @@ export class ChronicleSheet extends DocumentSheetV2 {
   _onClose(o) { this.#xClosePop(); if (this._selH) document.removeEventListener('selectionchange', this._selH); this._selH = null; this._bound = false; return super._onClose?.(o); }
   /* 1.29.3 : la palette s'ouvre au-dessus de tout (dans <body>, position fixe) : plus jamais coupée par la fenêtre */
   #xClosePop() { document.querySelectorAll('body > .sbc-xpop').forEach(n => n.remove()); if (this._popOut) document.removeEventListener('mousedown', this._popOut, true); this._popOut = null; this._popFor = null; }
-  #xPop(btn) { const k = btn.dataset.xpop; const again = this._popFor === k; this.#xClosePop(); if (again) return; this._popFor = k; const hl = k === 'hl'; try { game.tooltip?.deactivate?.(); } catch (e) { }
+  #xPop(btn) { const k = btn.dataset.xpop; const again = this._popFor === k; this.#xClosePop(); if (again) return; this._popFor = k; const hl = k === 'hl'; try { game.tooltip?.deactivate?.(); } catch (e) { console.debug("sidebar-manhwa", e); }
     const d = document.createElement('div'); d.className = 'sbc-xpop';
     d.innerHTML = `<b class="tt">${hl ? 'Surligner' : 'Couleur du texte'}</b><div class="sw">${(hl ? XHL : XTC).map(c => `<a data-xc="${c}" title="${c}" style="--c:${c}"></a>`).join('')}</div><div class="ft"><label><input type="color" data-xcustom value="${hl ? (this._xh || '#fff3a0') : (this._xc || '#8b1e1e')}"><span>Autre couleur…</span></label><a data-xc=""><i class="fa-solid fa-ban"></i><span>${hl ? 'Aucun surlignage' : 'Couleur par défaut'}</span></a></div>`;
     document.body.append(d); const br = btn.getBoundingClientRect(); const W = d.offsetWidth, Hh = d.offsetHeight;
@@ -420,9 +420,9 @@ export class Kiosk extends ApplicationV2 {
   static DEFAULT_OPTIONS = { id: 'sbc-kiosk', classes: ['sbc-kioskapp'], window: { title: 'Kiosque', icon: 'fa-solid fa-store', resizable: true }, position: { width: 1100, height: 780 } };
   static open() { const a = foundry.applications.instances.get('sbc-kiosk') || new Kiosk(); a.render({ force: true }); return a; }
   q = ''; cat = ''; gmg = null; sort = 'date'; view = 'grid'; sz = 's'; grp = 'none'; fy = ''; fm = ''; fd = '';
-  constructor(...a) { super(...a); try { const p = JSON.parse(localStorage.getItem(KPREF) || '{}'); for (const k of ['cat', 'sort', 'view', 'sz', 'grp', 'fy', 'fm', 'fd']) if (p[k] != null) this[k] = String(p[k]); } catch (e) { }
+  constructor(...a) { super(...a); try { const p = JSON.parse(localStorage.getItem(KPREF) || '{}'); for (const k of ['cat', 'sort', 'view', 'sz', 'grp', 'fy', 'fm', 'fd']) if (p[k] != null) this[k] = String(p[k]); } catch (e) { console.debug("sidebar-manhwa", e); }
     if (!['grid', 'list'].includes(this.view)) this.view = 'grid'; if (!['s', 'm', 'l'].includes(this.sz)) this.sz = 's'; if (!['none', 'y', 'm', 'd'].includes(this.grp)) this.grp = 'none'; if (!['date', 'old', 'name'].includes(this.sort)) this.sort = 'date'; }
-  savePrefs() { try { localStorage.setItem(KPREF, JSON.stringify({ cat: this.cat, sort: this.sort, view: this.view, sz: this.sz, grp: this.grp, fy: this.fy, fm: this.fm, fd: this.fd })); } catch (e) { } }
+  savePrefs() { try { localStorage.setItem(KPREF, JSON.stringify({ cat: this.cat, sort: this.sort, view: this.view, sz: this.sz, grp: this.grp, fy: this.fy, fm: this.fm, fd: this.fd })); } catch (e) { console.debug("sidebar-manhwa", e); } }
   list() { return game.journal.filter(e => isChron(e) && (game.user.isGM || e.testUserPermission(game.user, 'OBSERVER'))).map(e => { const d = chronOf(e); return { e, d, p: dateParts(d) }; }); }
   async _renderHTML() {
     const gm = game.user.isGM; const q = this.q.toLowerCase(); let L0 = this.list();
@@ -479,7 +479,7 @@ export class Kiosk extends ApplicationV2 {
     c.addEventListener('click', ev => { const k = ev.target.closest('.sbc-kc, .sbc-kr'); if (k) { ev.preventDefault(); return game.journal.get(k.dataset.id)?.sheet.render(true); }
       const gt = ev.target.closest('[data-gmg]'); if (gt) { this.gmg = gt.dataset.gmg; return this.render(); }
       const s = ev.target.closest('[data-set]'); if (s) { this[s.dataset.set] = s.dataset.v; this.savePrefs(); return this.render(); }
-      if (ev.target.closest('[data-today]')) { try { const n = H().now(); this.fy = String(n.date.y); this.fm = String(n.date.m); this.fd = String(n.date.d); } catch (e) { } this.savePrefs(); return this.render(); }
+      if (ev.target.closest('[data-today]')) { try { const n = H().now(); this.fy = String(n.date.y); this.fm = String(n.date.m); this.fd = String(n.date.d); } catch (e) { console.debug("sidebar-manhwa", e); } this.savePrefs(); return this.render(); }
       if (ev.target.closest('[data-clr]')) { this.fy = this.fm = this.fd = ''; this.savePrefs(); return this.render(); }
       if (ev.target.closest('[data-new]')) return createChronicle(); });
     c.addEventListener('input', foundry.utils.debounce(ev => { if (ev.target.dataset.k === 'q') { this.q = ev.target.value; this.render(); } }, 200));

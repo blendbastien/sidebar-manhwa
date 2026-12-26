@@ -18,7 +18,7 @@ const keyOf = (u, w) => { try { const x = new URL(u, location.href); x.searchPar
 async function makeThumb(url, W) {
   const key = keyOf(url, W); let cache = null;
   try { cache = await caches.open(CACHE); const hit = key && await cache.match(key); if (hit) return hit.headers.get("x-sbm-small") ? url : URL.createObjectURL(await hit.blob()); } catch (e) { cache = null; }
-  const small = async () => { if (cache && key) { try { await cache.put(key, new Response("", { headers: { "x-sbm-small": "1" } })); } catch (e) {} } return url; };   /* retenu : pas besoin de la retélécharger la prochaine fois */
+  const small = async () => { if (cache && key) { try { await cache.put(key, new Response("", { headers: { "x-sbm-small": "1" } })); } catch (e) { console.debug("sidebar-manhwa", e); } } return url; };   /* retenu : pas besoin de la retélécharger la prochaine fois */
   const img = new Image(); img.crossOrigin = "anonymous"; img.decoding = "async"; img.src = url;
   try { await img.decode(); } catch (e) { return url; }   /* pas de CORS ou image cassée : on garde l'originale */
   const nw = img.naturalWidth, nh = img.naturalHeight; if (!nw || !nh) return url;
@@ -28,7 +28,7 @@ async function makeThumb(url, W) {
   try { g.drawImage(img, 0, 0, w, h); } catch (e) { return url; }
   const blob = await new Promise(res => { try { cv.toBlob(res, "image/webp", W === IMG_W ? 0.86 : 0.82); } catch (e) { res(null); } });
   if (!blob) return url;
-  if (cache && key) { try { await cache.put(key, new Response(blob, { headers: { "content-type": "image/webp" } })); } catch (e) {} }
+  if (cache && key) { try { await cache.put(key, new Response(blob, { headers: { "content-type": "image/webp" } })); } catch (e) { console.debug("sidebar-manhwa", e); } }
   return URL.createObjectURL(blob);
 }
 function thumb(url, W = BG_W) { const k = K(url, W);
@@ -75,13 +75,13 @@ function pump() { while (running < 6) { const job = Q[0].shift() || Q[1].shift()
 const BUSTED = new Map();
 /** l'url à afficher pour une image : avec un cache-buster si elle a été remplacée pendant la session */
 export const bust = url => { const t = BUSTED.get(url); return t ? url + (url.includes("?") ? "&" : "?") + "sbm=" + t : url; };
-export async function forgetThumb(url) { if (!url) return; BUSTED.set(url, Date.now()); for (const W of [BG_W, IMG_W]) { const k = K(url, W); const t = READY.get(k); READY.delete(k); PENDING.delete(k); if (t && t !== url) { try { URL.revokeObjectURL(t); } catch (e) {} } }
-  try { const cache = await caches.open(CACHE); for (const W of [BG_W, IMG_W]) { const key = keyOf(url, W); if (key) await cache.delete(key); } } catch (e) {}
+export async function forgetThumb(url) { if (!url) return; BUSTED.set(url, Date.now()); for (const W of [BG_W, IMG_W]) { const k = K(url, W); const t = READY.get(k); READY.delete(k); PENDING.delete(k); if (t && t !== url) { try { URL.revokeObjectURL(t); } catch (e) { console.debug("sidebar-manhwa", e); } } }
+  try { const cache = await caches.open(CACHE); for (const W of [BG_W, IMG_W]) { const key = keyOf(url, W); if (key) await cache.delete(key); } } catch (e) { console.debug("sidebar-manhwa", e); }
   /* images déjà affichées avec cette source : on remet l'originale (avec un cache-buster) pour qu'elles se rafraîchissent */
   const b = bust(url);
   for (const img of document.querySelectorAll(IMG_SEL)) if (srcOf(img) === url) { delete img.dataset.sbmo; img.src = b; } }
 /** vide les vignettes (après changement d'une image, par exemple) */
-export async function clearThumbs() { READY.clear(); try { await caches.delete(CACHE); } catch (e) {} }
+export async function clearThumbs() { READY.clear(); try { await caches.delete(CACHE); } catch (e) { console.debug("sidebar-manhwa", e); } }
 /* tout ce qui apparaît dans la barre latérale est pris en charge automatiquement */
 Hooks.once("ready", () => { const sb = document.getElementById("sidebar") || document.body; prewarm(sb);
   /* liste des playlists : ses fonds passent déjà par lzSet → on ne la reparcourt pas à chaque lecture (la vue filtrée .sbm-view reste prise en charge) */

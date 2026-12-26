@@ -1,5 +1,5 @@
-/* Interface Manhwa 1.24 — navigation des scènes et fondu entre les cartes.
- * Remplace Aeris Scene Fade (fondu vers une couleur à chaque changement de scène) et reprend les fonctions de
+/* Interface Manhwa 1.24 — navigation des scènes (le passage de l'une à l'autre est dans scene-fx.js).
+ * Reprend les fonctions de
  * Monk's Scene Navigation utilisées : dossiers dans la barre des scènes (MJ), bouton Retour (scène précédente),
  * vrai nom pour le MJ, clic = afficher / double-clic = activer dans l'onglet Scènes, icônes « active » et
  * « accès joueurs », repli de la barre pendant un combat. Aucune scène n'est modifiée. */
@@ -11,41 +11,15 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 Hooks.once('init', () => {
   const reg = (k, o) => game.settings.register(ID, k, o);
   const rr = () => ui.nav?.render();
-  reg('fadeOn', { name: 'Scènes : fondu entre les cartes', hint: 'L\'écran passe en fondu à chaque changement de scène (remplace Aeris Scene Fade).', scope: 'world', config: true, type: Boolean, default: true });
-  reg('fadeMs', { name: 'Scènes : durée du fondu (secondes)', scope: 'world', config: true, type: Number, default: 1, range: { min: 0.3, max: 3, step: 0.1 } });
-  reg('fadeColor', { name: 'Scènes : couleur du fondu', hint: 'Code couleur, ex. #000000 (noir) ou #ffffff (blanc).', scope: 'world', config: true, type: String, default: '#000000' });
-  reg('fadeGm', { name: 'Scènes : fondu aussi pour le MJ', scope: 'world', config: true, type: Boolean, default: true });
-  reg('fadeName', { name: 'Scènes : nom de la scène pendant le fondu', scope: 'world', config: true, type: Boolean, default: false });
+  /* 1.39 : l'ancien fondu est remplacé par les transitions (scene-fx.js), qui partent de ces réglages tant que rien n'a été choisi */
+  reg('fadeOn', { scope: 'world', config: false, type: Boolean, default: true }); reg('fadeMs', { scope: 'world', config: false, type: Number, default: 1 }); reg('fadeColor', { scope: 'world', config: false, type: String, default: '#000000' }); reg('fadeName', { scope: 'world', config: false, type: Boolean, default: false });
+  reg('fadeGm', { name: 'Scènes : transitions aussi pour le MJ', scope: 'world', config: true, type: Boolean, default: true });
   reg('navFolders', { name: 'Barre des scènes : dossiers (MJ)', hint: 'Toutes les scènes, rangées comme dans l\'onglet Scènes ; clic sur un dossier pour l\'ouvrir.', scope: 'world', config: true, type: Boolean, default: true, onChange: rr });
   reg('navRealName', { name: 'Barre des scènes : vrai nom pour le MJ', hint: 'Le nom de navigation reste en infobulle.', scope: 'world', config: true, type: Boolean, default: true, onChange: rr });
   reg('navBack', { name: 'Barre des scènes : bouton Retour', hint: 'Remonte d\'un dossier dans la barre des scènes.', scope: 'world', config: true, type: Boolean, default: true, onChange: rr });
   reg('navCombat', { name: 'Barre des scènes : repliée pendant un combat', scope: 'world', config: true, type: Boolean, default: true });
   reg('dirClickView', { name: 'Onglet Scènes : clic = afficher, double-clic = activer', hint: 'Au lieu d\'ouvrir la configuration (clic droit › Configurer reste disponible).', scope: 'world', config: true, type: Boolean, default: true });
   reg('dirIcons', { name: 'Onglet Scènes : cadre néon vert sur la scène active, icône « accès joueurs »', scope: 'world', config: true, type: Boolean, default: true, onChange: () => ui.scenes?.render() });
-});
-
-/* ---------------- fondu ---------------- */
-let OV = null;
-function overlay() {
-  if (OV?.isConnected) return OV;
-  OV = document.createElement('div'); OV.id = 'sbm-fade'; OV.innerHTML = '<b></b>';
-  const board = document.getElementById('board'); if (board) board.after(OV); else document.body.appendChild(OV);
-  return OV;
-}
-const wait = ms => new Promise(r => setTimeout(r, ms));
-function fadeOn() { return get('fadeOn', true) && (!game.user.isGM || get('fadeGm', true)); }
-Hooks.once('setup', () => {
-  const Scene = foundry.documents.Scene; const orig = Scene.prototype.view;
-  Scene.prototype.view = async function (...args) {
-    if (!fadeOn() || !canvas?.ready || game.scenes.viewed?.id === this.id) return orig.apply(this, args);
-    const ms = Math.round(Math.max(0.3, Math.min(3, Number(get('fadeMs', 1)) || 1)) * 1000); const ov = overlay();
-    ov.style.setProperty('--sbm-fc', get('fadeColor', '#000000') || '#000000'); ov.style.setProperty('--sbm-fd', `${ms}ms`);
-    ov.querySelector('b').textContent = get('fadeName', false) ? (this.navName || this.name) : '';
-    ov.classList.remove('out'); ov.classList.add('on'); void ov.offsetWidth; ov.classList.add('in');
-    const pre = game.scenes.preload?.(this.id); await wait(ms); try { await pre; } catch (e) { /* rien */ }
-    let r; try { r = await orig.apply(this, args); } finally { ov.classList.remove('in'); ov.classList.add('out'); setTimeout(() => { if (!ov.classList.contains('in')) ov.classList.remove('on', 'out'); }, ms + 50); }
-    return r;
-  };
 });
 
 /* ---------------- barre des scènes (1.25) ----------------
@@ -101,7 +75,9 @@ function decorateNav(root) {
 }
 Hooks.on('renderSceneNavigation', (app, html) => { try { decorateNav(html instanceof HTMLElement ? html : app.element); } catch (e) { console.error(`${ID} | navigation`, e); } });
 for (const h of ['createFolder', 'updateFolder', 'deleteFolder']) Hooks.on(h, f => { if (f.type === 'Scene' && game.user.isGM && get('navFolders', true)) ui.nav?.render(); });
-Hooks.on('updateScene', (s, ch) => { if (game.user.isGM && get('navFolders', true) && ['name', 'folder', 'navName', 'sort'].some(k => k in (ch ?? {}))) ui.nav?.render(); });
+/* 1.35.5 : un seul rendu pour une rafale de scènes modifiées (un dossier renuméroté par Foundry = une modification par scène) */
+let _navT = null;
+Hooks.on('updateScene', (s, ch) => { if (game.user.isGM && get('navFolders', true) && ['name', 'folder', 'navName', 'sort'].some(k => k in (ch ?? {}))) { clearTimeout(_navT); _navT = setTimeout(() => ui.nav?.render(), 120); } });
 for (const h of ['createScene', 'deleteScene']) Hooks.on(h, () => { if (game.user.isGM && get('navFolders', true)) ui.nav?.render(); });
 
 /* repliée pendant un combat */
