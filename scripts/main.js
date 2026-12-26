@@ -287,6 +287,20 @@ function reuseUnchanged(result, content) {
   for (const li of fresh.querySelectorAll('li.playlist[data-entry-id]')) { const sig = li.outerHTML; const o = prev.get(li.dataset.entryId);
     if (o && o._sbmSig === sig) { o._sbmKeep = true; li.replaceWith(o); } else li._sbmSig = sig; }
 }
+const loopTip = on => on ? 'Désactiver la boucle' : 'Activer la boucle';
+function setLoopControl(button, on) {
+  button.setAttribute('aria-pressed', String(on));
+  button.setAttribute('aria-label', 'Lecture en boucle');
+  button.dataset.tooltip = loopTip(on);
+}
+function nativeLoop(li, on) {
+  li.classList.toggle('sbm-loop', on);
+  const control = li.querySelector('[data-action="soundRepeat"], .sound-controls [data-action*="repeat" i]');
+  if (!control) return;
+  control.classList.add('sbm-loop-control');
+  control.classList.toggle('inactive', !on);
+  setLoopControl(control, on);
+}
 function decorSound(li, gm) {
   const p = game.playlists.get(li.dataset.playlistId); const s = p?.sounds.get(li.dataset.soundId);
   const h = li.querySelector(':scope > header'); if (!s || !h) return;
@@ -294,7 +308,8 @@ function decorSound(li, gm) {
   li.dataset.sbmSel = `sound:${key}`; li.classList.toggle('sbm-sel', SEL.has(li.dataset.sbmSel));
   li.classList.add('sbm-s');
   const lab = h.querySelector('label'); if (lab) lab.textContent = clean(lab.textContent);
-  li.classList.toggle('sbm-on', !!s.playing); li.classList.toggle('sbm-loop', !!s.repeat);
+  li.classList.toggle('sbm-on', !!s.playing);
+  nativeLoop(li, !!s.repeat);
   if (s.playing) lab?.before(mk(`<span class="sbm-x sbm-seq">${EQ}</span>`));
   if (gm && isLocked(p.id, s.id)) {
     lab?.after(mk('<span class="sbm-marks sbm-x"><i class="sbm-defm fa-solid fa-lock" data-tooltip="Verrouillée : les réglages par défaut ne la modifient pas"></i></span>'));
@@ -306,6 +321,8 @@ function decoratePlaying(root) {
   cp.querySelectorAll('.sbm-x').forEach(e => e.remove());
   for (const li of cp.querySelectorAll('li.sound')) {
     const p = game.playlists.get(li.dataset.playlistId); if (!p) continue;
+    const sound = p.sounds.get(li.dataset.soundId);
+    if (sound) nativeLoop(li, !!sound.repeat);
     const d = playlistDecor(p); li.classList.add('sbm-card', 'sbm-cp'); setVars(li, d);
     li.insertAdjacentHTML('afterbegin', layersHTML(d));
     const ic = li.querySelector(':scope > header > i'); if (ic) ic.className = `sbm-cpic ${iconCls(d.icon)}`;
@@ -541,7 +558,7 @@ function rowHTML(p, s) {
     <a class="sbm-check"><i class="fa-solid fa-check"></i></a>
     <span class="sbm-sname">${s.playing ? EQ : ''}<span title="${esc(s.name)}">${esc(clean(s.name))}</span></span>
     <span class="sbm-sctl">
-      <a class="sbm-b sbm-rep ${s.repeat ? 'on' : ''}" data-act="repeat" data-tooltip="${s.repeat ? 'En boucle (cliquer pour arrêter la boucle)' : 'Lecture unique (cliquer pour boucler)'}"><i class="fa-solid fa-rotate"></i></a>
+      <button type="button" class="sbm-b sbm-rep ${s.repeat ? 'on' : ''}" data-act="repeat" aria-label="Lecture en boucle" aria-pressed="${!!s.repeat}" data-tooltip="${loopTip(s.repeat)}"><i class="fa-solid fa-rotate" aria-hidden="true"></i></button>
       ${s.playing ? '<a class="sbm-b" data-act="pause" data-tooltip="Pause"><i class="fa-solid fa-pause"></i></a>' : `<a class="sbm-b sbm-play" data-act="play" data-tooltip="${paused ? 'Reprendre' : 'Lancer'}"><i class="fa-solid fa-play"></i></a>`}
       ${s.playing || paused ? '<a class="sbm-b" data-act="stop" data-tooltip="Arrêter"><i class="fa-solid fa-square"></i></a>' : ''}
     </span></li>`;
@@ -854,9 +871,20 @@ let HOLD = 0;
 initDefaults({ hold: async fn => { HOLD++; try { return await fn(); } finally { HOLD--; if (!HOLD) ui.playlists?.render(); } } });
 function patchLoop(s) {
   const on = !!s.repeat;
-  for (const app of dirApps()) { const r = app.element; if (!r) continue;
-    for (const li of r.querySelectorAll(`li.sound[data-sound-id="${s.id}"]`)) { li.classList.toggle('sbm-loop', on); li.querySelector('[data-action="soundRepeat"]')?.classList.toggle('inactive', !on); }
-    for (const b of r.querySelectorAll(`.sbm-srow[data-sid="${s.id}"] .sbm-rep`)) { b.classList.toggle('on', on); b.dataset.tooltip = on ? 'En boucle (cliquer pour arrêter la boucle)' : 'Lecture unique (cliquer pour boucler)'; }
+  for (const app of dirApps()) {
+    const root = app.element;
+    if (!root) continue;
+    for (const li of root.querySelectorAll(`li.sound[data-sound-id="${s.id}"]`)) {
+      if (s.parent?.id && li.dataset.playlistId && s.parent.id !== li.dataset.playlistId) continue;
+      nativeLoop(li, on);
+    }
+    for (const row of root.querySelectorAll(`.sbm-srow[data-sid="${s.id}"]`)) {
+      if (s.parent?.id && s.parent.id !== row.dataset.pid) continue;
+      const button = row.querySelector('.sbm-rep');
+      if (!button) continue;
+      button.classList.toggle('on', on);
+      setLoopControl(button, on);
+    }
   }
 }
 Hooks.once('setup', () => {

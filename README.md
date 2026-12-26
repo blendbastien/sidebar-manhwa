@@ -1,6 +1,8 @@
 # Interface – Manhwa
 
-**Version 1.42.0 pour Foundry VTT 13** · Module `sidebar-manhwa`
+**Version 1.42.1 pour Foundry VTT 13** · Module `sidebar-manhwa`
+
+La version 1.42.1 unifie le bouton de boucle dans la liste, la lecture en cours et la recherche. Un trait discret marque la boucle active. Le fonctionnement audio et les fondus restent inchangés.
 
 La version 1.42.0 simplifie le volet Playlists. Elle retire les étiquettes et les favoris des pistes et des playlists. Les données déjà enregistrées sont ignorées et restent intactes. Les favoris des scènes et les étiquettes du Journal gardent leur fonctionnement.
 

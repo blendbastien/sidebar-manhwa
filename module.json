@@ -2,7 +2,7 @@
   "id": "sidebar-manhwa",
   "title": "Interface - Manhwa",
   "description": "Interface Manhwa pour Foundry VTT 13. Scènes et Atlas avec recherche, favoris, mémo MJ, fonds de carte, ambiances, transitions et titre à l’arrivée. Playlists avec recherche par nom, sélection multiple, fondus et réglages par dossier. Journal classique et Codex avec groupes, icônes et préférences de présentation. Documents, Chroniques, Kiosque et chat. Chargement des vignettes à la demande.",
-  "version": "1.42.0",
+  "version": "1.42.1",
   "authors": [
     {
       "name": "Bastien"

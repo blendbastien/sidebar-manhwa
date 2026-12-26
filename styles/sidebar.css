@@ -73,10 +73,26 @@
 .sbm .sbm-seq { display: inline-flex; flex: 0 0 auto; color: var(--sbm-accent, #8ecae6); }
 .sbm li.sound.sbm-s .sound-controls { flex: 0 0 auto; flex-wrap: nowrap; width: auto; gap: 2px; }
 .sbm li.sound.sbm-s .sound-controls .sbm-b { height: 20px; }
-/* boucle : état lisible en permanence (plus de grisé général) */
-.sbm li.sound.sbm-s .sound-controls [data-action*="epeat"], .sbm li.sound.sbm-s .sound-controls .fa-rotate { opacity: .28; color: #c4c8d8; }
-/* 1.35.4 : boucle activée = toujours le même vert, quelle que soit la couleur du dossier (avant : la couleur du dossier, parfois presque noire) */
-.sbm li.sound.sbm-s.sbm-loop .sound-controls [data-action*="epeat"], .sbm li.sound.sbm-s.sbm-loop .sound-controls .fa-rotate { opacity: 1; color: #4dff9a; filter: none; background: #0b2a1ad9; border-radius: 6px; box-shadow: inset 0 0 0 1px #4dff9a99, 0 0 8px -2px #4dff9a; }
+/* Boucle commune à la liste, à la lecture en cours et à la recherche.
+   Le petit trait marque l'état actif sans modifier la taille du contrôle. */
+.sbm li.sound .sbm-loop-control,
+.sbm .sbm-srow button.sbm-rep {
+  position: relative; color: #858d9b; opacity: 1;
+  background: none; border-color: transparent; box-shadow: none; text-shadow: none;
+  filter: none; animation: none; transition: none;
+}
+.sbm li.sound .sbm-loop-control[aria-pressed="true"],
+.sbm .sbm-srow button.sbm-rep[aria-pressed="true"] { color: #cbd1db; }
+.sbm li.sound .sbm-loop-control[aria-pressed="true"]::after,
+.sbm .sbm-srow button.sbm-rep[aria-pressed="true"]::after {
+  content: ""; pointer-events: none; position: absolute; bottom: 1px;
+  left: 50%; width: 7px; height: 1px; transform: translateX(-50%); background: currentColor;
+}
+.sbm li.sound .sbm-loop-control:hover,
+.sbm .sbm-srow button.sbm-rep:hover { color: #ebedf1; background: none; box-shadow: none; text-shadow: none; }
+.sbm li.sound .sbm-loop-control > i, .sbm .sbm-srow button.sbm-rep > i {
+  color: inherit; opacity: 1; background: none; box-shadow: none; text-shadow: none; filter: none; animation: none;
+}
 
 .sbm .sbm-marks { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; font-size: 10px; }
 
@@ -150,8 +166,6 @@
 .sbm-srow:hover { background: rgba(255, 255, 255, .035); color: #eef0f7; }
 .sbm-srow.is-playing { border-left: 2px solid var(--sbm-accent, #8ecae6); padding-left: 7px; background: rgba(255, 255, 255, .03); color: #fff; font-weight: 600; }
 .sbm-srow.is-playing .sbm-eq { color: var(--sbm-accent, #8ecae6); }
-.sbm-srow .sbm-rep { opacity: .28; }
-.sbm-srow .sbm-rep.on { opacity: 1; color: #4dff9a; filter: none; text-shadow: 0 0 6px #4dff9a99; }
 .sbm-srow.is-paused .sbm-sname { font-style: italic; opacity: .8; }
 .sbm-sname { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .sbm-sname > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
