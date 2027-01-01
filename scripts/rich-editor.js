@@ -3,11 +3,12 @@
  * police (33, mêmes groupes que le Background), taille, gras / italique / souligné / barré, couleur, surlignage, néon, dégradé,
  * alignement, listes, séparateur, image, « texte normal ». Zone éditable simple (pas ProseMirror) : le HTML est gardé tel quel.
  * Un ancien texte (écrit avec l'éditeur d'origine) s'ouvre sans rien perdre : titres, listes, tableaux, liens @UUID, blocs secrets.
- * Glisser un acteur, un objet ou un journal dans le texte y pose un lien @UUID. Coller = texte brut.
+ * Glisser un acteur, un objet ou un journal dans le texte y pose un lien @UUID. Collage avec mise en forme ou en texte brut.
  * 1.38 : séparateurs à variantes posés dans le texte, mots cliquables (bulle au survol, épinglée au clic, texte + lien vers un document),
  * palette de couleurs (48 teintes, clic droit = ses nuances de la plus claire à la plus foncée, plus un choix libre), dégradé à deux couleurs
  * et six formes, barre d'outils en couleurs. Sans sélection, une police / taille / couleur s'applique à ce qu'on tape ensuite.
- * editorHTML(nom, html, options) · bindPops(racine) · bindEditors(racine) · editorValue(racine, nom) · loadFontsIn(html) · cleanHTML(html). Fichier autonome. */
+ * editorHTML(nom, html, options) · bindPops(racine) · bindEditors(racine) · editorValue(racine, nom) · loadFontsIn(html) · cleanHTML(html). */
+import { pastedHTML } from './handout-paste.js';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const ED_FONTS = [['Livre', ['Cormorant Garamond', 'EB Garamond', 'Lora', 'Crimson Text', 'Spectral', 'Merriweather', 'Playfair Display', 'Libre Baskerville']],
   ['Titres', ['Cinzel', 'Cinzel Decorative', 'Orbitron', 'Audiowide', 'Bebas Neue', 'Oswald', 'Exo 2', 'Rajdhani']],
@@ -18,7 +19,9 @@ export const ED_GRADS = [['Feu', '#ffd23d, #ff6a1f, #ff2d55'], ['Or', '#fff3b0, 
 const FONT_SET = new Set(ED_FONTS.flatMap(g => g[1]));
 export function loadFont(f) { if (!FONT_SET.has(f)) return; const id = `sbe-font-${f.replace(/\W+/g, '-')}`; if (document.getElementById(id)) return;
   const l = document.createElement('link'); l.id = id; l.rel = 'stylesheet'; l.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(f).replace(/%20/g, '+')}&display=swap`; document.head.append(l); }
-export function loadFontsIn(html) { for (const m of String(html || '').matchAll(/font-family:\s*(?:&quot;|["'])?([^;"'&<>]+)/g)) loadFont(m[1].trim()); }
+export function loadFontsIn(html) {
+  for (const m of String(html || '').matchAll(/font-family:\s*(?:&quot;|["'])?([^,;"'&<>]+)/gi)) loadFont(m[1].trim());
+}
 export const ED_HRS = { line: 'Trait fin', fade: 'Trait fondu', double: 'Double trait', diamond: 'Losange', stars: 'Trois étoiles', dots: 'Points', fleuron: 'Fleuron' };
 const GT = { h: ['Gauche → droite', (a, b) => `linear-gradient(90deg, ${a}, ${b})`], v: ['Haut → bas', (a, b) => `linear-gradient(180deg, ${a}, ${b})`], d1: ['Diagonale ↘', (a, b) => `linear-gradient(135deg, ${a}, ${b})`], d2: ['Diagonale ↗', (a, b) => `linear-gradient(45deg, ${a}, ${b})`], r: ['Depuis le centre', (a, b) => `radial-gradient(circle, ${a}, ${b})`], m: ['Miroir', (a, b) => `linear-gradient(90deg, ${a}, ${b}, ${a})`] };
 const PAL = ['#ff4d4d', '#ff7a3d', '#ffb03d', '#ffd23d', '#b8e03d', '#3ddc84', '#3dd6c8', '#3ccbff', '#4f8cff', '#7b6bff', '#b46bff', '#ff4fd8',
@@ -127,7 +130,31 @@ export function bindEditors(root) {
     if (k === 'grad') gradPop(a, g => run(f, 'grad', g)); else colorPop(a, c => { a.style.setProperty('--cur', c); run(f, k, c); }); });   /* le bouton ne prend pas la sélection */
   root.addEventListener('click', e => { const a = e.target.closest?.('.sbe-tb [data-sbc]'); if (!a) return; e.preventDefault(); e.stopPropagation(); const f = flowOf(a); if (f) run(f, a.dataset.sbc); });
   root.addEventListener('change', e => { const t = e.target; if (!t.dataset?.sbs || !t.closest('.sbe-tb')) return; e.stopPropagation(); const f = flowOf(t); const v = t.value; if (t.tagName === 'SELECT') t.value = ''; if (f && v) run(f, t.dataset.sbs, v); });
-  root.addEventListener('paste', e => { if (!e.target.closest?.('.sbe-flow')) return; e.preventDefault(); document.execCommand('insertText', false, e.clipboardData?.getData('text/plain') || ''); });
+  root.addEventListener('paste', e => {
+    const f = e.target.closest?.('.sbe-flow');
+    if (!f || e.defaultPrevented) return;
+    e.preventDefault();
+    const data = e.clipboardData, selection = getSelection();
+    if (!data || !selection.rangeCount || !f.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
+    // Une seule insertion native conserve la sélection de remplacement et l'annulation.
+    // Le collage sans mise en forme du navigateur fournit uniquement text/plain.
+    const html = data.getData('text/html');
+    let inserted = false;
+    if (html) {
+      try {
+        const rich = pastedHTML(html, secId);
+        if (rich) {
+          inserted = document.execCommand('insertHTML', false, rich);
+          if (inserted) loadFontsIn(rich);
+        }
+      } catch (err) { console.warn('sidebar-manhwa | Collage en texte brut', err); }
+    }
+    if (!inserted) {
+      const text = data.getData('text/plain');
+      if (text) document.execCommand('insertText', false, text);
+    }
+    keep(f);
+  });
   root.addEventListener('drop', async e => { const f = e.target.closest?.('.sbe-flow'); if (!f) return; let d = null; try { d = JSON.parse(e.dataTransfer?.getData('text/plain') || ''); } catch (err) { return; }
     if (!d?.uuid) return; e.preventDefault(); e.stopPropagation(); const x = e.clientX, y = e.clientY; const doc = await fromUuid(d.uuid).catch(() => null);
     const r = document.caretRangeFromPoint?.(x, y); f.focus({ preventScroll: true }); if (r && f.contains(r.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(r); } else back(f);

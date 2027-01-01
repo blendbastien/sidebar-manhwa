@@ -1,6 +1,8 @@
 # Interface – Manhwa
 
-**Version 1.42.2 pour Foundry VTT 13** · Module `sidebar-manhwa`
+**Version 1.42.3 pour Foundry VTT 13** · Module `sidebar-manhwa`
+
+La version 1.42.3 rétablit le collage avec mise en forme dans les fiches Document, en mode Roll20 et Manhwa. Dans « Description & notes » et « Notes du MJ », **Ctrl + V** conserve les titres, polices, tailles, couleurs, alignements et listes fournis par la source. **Ctrl + Maj + V** colle le texte sans sa mise en forme dans Chromium. Si la source ne fournit que du texte brut, le style du paragraphe de destination s’applique. Les polices absentes de l’appareil et du catalogue de l’éditeur utilisent une police de remplacement.
 
 La version 1.42.2 corrige le navigateur rapide des cartes du MJ. Dans « Toutes les cartes » et dans chaque dossier, la liste reste sur une seule colonne et défile jusqu’à la dernière carte. L’onglet Scènes de la barre latérale reste inchangé.
 
@@ -19,7 +21,7 @@ La version 1.42.0 simplifie le volet Playlists. Elle retire les étiquettes et l
 
 ## Contrôles avant publication
 
-Exécuter `node --test tests/interface.test.mjs` avec Node 24 pour les vérifications sans Foundry. Avec Playwright pour Python et Chromium installés, exécuter `python tests/playlists.py` pour les playlists et `python tests/scenenav.py` pour la navigation rapide. Sur une copie du monde avec un MJ et un joueur, vérifier les points suivants.
+Exécuter `node --test tests/interface.test.mjs` avec Node 24 pour les vérifications sans Foundry. Avec Playwright pour Python et Chromium installés, exécuter `python tests/playlists.py` pour les playlists, `python tests/scenenav.py` pour la navigation rapide et `python tests/handouts.py` pour le collage et la sauvegarde des fiches Document. Sur une copie du monde avec un MJ et un joueur, vérifier les points suivants.
 
 1. Tester chaque accès au menu et le réglage de fond de carte. Choisir un fondu et un titre personnalisé, changer de scène puis contrôler les deux écrans. Essayer aussi une scène dont le nom réel est secret.
 2. Alterner réglages du monde, du dossier et de la scène. Vérifier « Hériter », « Annuler » et le retour à l’ambiance précédente. Contrôler le clic simple, le double-clic, le mémo, l’Atlas et les raccourcis.
