@@ -1,6 +1,8 @@
 # Interface – Manhwa
 
-**Version 1.42.1 pour Foundry VTT 13** · Module `sidebar-manhwa`
+**Version 1.42.2 pour Foundry VTT 13** · Module `sidebar-manhwa`
+
+La version 1.42.2 corrige le navigateur rapide des cartes du MJ. Dans « Toutes les cartes » et dans chaque dossier, la liste reste sur une seule colonne et défile jusqu’à la dernière carte. L’onglet Scènes de la barre latérale reste inchangé.
 
 La version 1.42.1 unifie le bouton de boucle dans la liste, la lecture en cours et la recherche. Un trait discret marque la boucle active. Le fonctionnement audio et les fondus restent inchangés.
 
@@ -17,7 +19,7 @@ La version 1.42.0 simplifie le volet Playlists. Elle retire les étiquettes et l
 
 ## Contrôles avant publication
 
-Exécuter `node --test tests/interface.test.mjs` avec Node 24 pour les vérifications sans Foundry. Pour vérifier les playlists avec une simulation locale, exécuter `python tests/playlists.py` avec Playwright pour Python et Chromium installés. Sur une copie du monde avec un MJ et un joueur, vérifier les points suivants.
+Exécuter `node --test tests/interface.test.mjs` avec Node 24 pour les vérifications sans Foundry. Avec Playwright pour Python et Chromium installés, exécuter `python tests/playlists.py` pour les playlists et `python tests/scenenav.py` pour la navigation rapide. Sur une copie du monde avec un MJ et un joueur, vérifier les points suivants.
 
 1. Tester chaque accès au menu et le réglage de fond de carte. Choisir un fondu et un titre personnalisé, changer de scène puis contrôler les deux écrans. Essayer aussi une scène dont le nom réel est secret.
 2. Alterner réglages du monde, du dossier et de la scène. Vérifier « Hériter », « Annuler » et le retour à l’ambiance précédente. Contrôler le clic simple, le double-clic, le mémo, l’Atlas et les raccourcis.

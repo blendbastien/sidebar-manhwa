@@ -197,8 +197,19 @@
 #scene-navigation.sbm-nav li.scene.active { border-color: #3ddc84 !important; box-shadow: 0 0 0 1px #3ddc8466, 0 0 12px -2px #3ddc84, inset 0 0 10px -5px #3ddc84 !important; }
 #scene-navigation.sbm-nav li.scene.sbm-nonav .scene-name { font-style: italic; opacity: .8; }
 #scene-navigation.sbm-nav .sbm-nav-lbl { display: flex; align-items: center; gap: 5px; margin: 2px 0 -2px; font: 700 10px "Signika", sans-serif; letter-spacing: .14em; text-transform: uppercase; color: #3ddc84; text-shadow: 0 0 6px #3ddc8488, 0 1px 2px #000; pointer-events: none; }
-#scene-navigation.sbm-nav .sbm-nf-root { width: 200px; max-height: calc(100vh - 230px); overflow-y: auto; overflow-x: hidden; gap: 3px; padding-right: 2px; scrollbar-width: thin; }
-#scene-navigation.sbm-nav .sbm-nf-root > li { width: 100% !important; flex-shrink: 0; box-sizing: border-box; }
+/* Le menu natif peut créer des colonnes hors champ. Le navigateur MJ défile sur une seule colonne. */
+#scene-navigation.sbm-nav #scene-navigation-inactive.sbm-nf-root {
+  flex-flow: column nowrap;
+  width: 200px;
+  min-height: 0;
+  max-height: calc(100vh - 230px);
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  gap: 3px;
+  padding-right: 2px;
+  scrollbar-width: thin;
+}
+#scene-navigation.sbm-nav .sbm-nf-root > li { width: 100% !important; flex: none; box-sizing: border-box; }
 #scene-navigation.sbm-nav li.sbm-nav-head { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 2px; list-style: none; }
 #scene-navigation.sbm-nav .sbm-nav-crumb { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 700 11px "Signika", sans-serif; letter-spacing: .1em; text-transform: uppercase; color: #bfefff; text-shadow: 0 0 6px color-mix(in srgb, var(--nn) 60%, transparent), 0 1px 2px #000; }
 /* flèche 3D */
